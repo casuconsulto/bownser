@@ -51,9 +51,13 @@ const FONT_KEY = 'hardchatsFont';
 const FONT_DEFAULT = 'gohu';
 const FONTS = ['gohu', '3270', 'bigblueterm', 'daddytimemono', 'departuremono', 'fantasquesansm', 'hack', 'heavydata', 'hurmit', 'iosevkatermslab', 'lekton', 'monofur', 'monoid', 'mononoki', 'mplus', 'opendyslexic', 'profont', 'proggyclean', 'shuretechmono', 'terminess', 'system'];
 function storedFont() {
-  try { return localStorage.getItem(FONT_KEY) || FONT_DEFAULT; } catch { return FONT_DEFAULT; }
+  // raw stored value, or null when nothing was ever picked — null is
+  // distinct from an invalid value, so init can tell "no pick yet"
+  // (keep the theme's preferred font) from "a stale pick" (gohu).
+  try { return localStorage.getItem(FONT_KEY); } catch { return null; }
 }
 function applyFont(name) {
+  if (name === null || name === undefined) return;
   const value = FONTS.includes(name) ? name : FONT_DEFAULT;
   document.documentElement.dataset.font = value;
   const sel = document.getElementById('fontSelect');
@@ -61,36 +65,152 @@ function applyFont(name) {
   try { localStorage.setItem(FONT_KEY, value); } catch { /* no storage */ }
 }
 
-// theme choice: phosphor is the current look and the default; bbs and
-// hub are single palettes, terminal picks a scheme from the scheme
-// select (shown only for terminal). all persist in localStorage;
-// themes.css holds the palettes (generated — see
-// ~/workspace/cloud-box/themes/).
+// theme choice: a theme is a whole look (a reskin — chrome, borders,
+// textures, motion in style.css + hub-bg.css), a palette is the color
+// scheme inside it (themes.css, generated). any theme may have
+// palettes; the palette select only shows when the current theme has
+// more than one. the font follows the theme: each theme has a
+// preferred font, and picking a theme switches to it; a manual font
+// pick after that sticks until the next theme change. everything
+// persists in localStorage.
 const THEME_KEY = 'hardchatsTheme';
-const SCHEME_KEY = 'hardchatsScheme';
+const PALETTE_KEY = 'hardchatsPalette';
+const SCHEME_KEY = 'hardchatsScheme'; // legacy: migrated once into hardchatsPalette
 const THEMES = ['phosphor', 'bbs', 'terminal', 'hub'];
-const SCHEMES = ['solarized-dark', 'solarized-light', 'monokai', 'dracula', 'nord', 'gruvbox-dark', 'gruvbox-light', 'one-dark', 'one-light', 'tokyo-night', 'catppuccin-mocha', 'catppuccin-latte', 'catppuccin-macchiato', 'catppuccin-frappe', 'everforest-dark', 'everforest-light', 'kanagawa', 'kanagawa-lotus', 'night-owl', 'ayu-dark', 'ayu-mirage', 'ayu-light', 'rose-pine', 'rose-pine-moon', 'rose-pine-dawn', 'oxocarbon', 'tomorrow-night', 'tomorrow-night-bright', 'tango-dark', 'ubuntu', 'afterglow', 'argonaut', 'atom', 'batman'];
+const THEME_FONTS = { phosphor: 'gohu', bbs: 'bigblueterm', terminal: 'mononoki', hub: 'gohu' };
+// palettes per theme. terminal keeps its 34 iterm2 schemes; phosphor
+// gets the classic P1/P3/P4 phosphors; bbs gets four classic BBS
+// grounds; hub has none — its palette IS the site language.
+const PALETTES = {
+  phosphor: [
+    { slug: 'p1-green', label: 'P1 green' },
+    { slug: 'p3-amber', label: 'P3 amber' },
+    { slug: 'p4-white', label: 'P4 white' },
+  ],
+  bbs: [
+    { slug: 'bbs-amber', label: 'Amber' },
+    { slug: 'bbs-green', label: 'Green' },
+    { slug: 'bbs-ice', label: 'Ice' },
+    { slug: 'bbs-magenta', label: 'Magenta' },
+  ],
+  terminal: [
+    { slug: 'solarized-dark', label: 'Solarized Dark', group: 'dark' },
+    { slug: 'monokai', label: 'Monokai', group: 'dark' },
+    { slug: 'dracula', label: 'Dracula', group: 'dark' },
+    { slug: 'nord', label: 'Nord', group: 'dark' },
+    { slug: 'gruvbox-dark', label: 'Gruvbox Dark', group: 'dark' },
+    { slug: 'one-dark', label: 'One Dark', group: 'dark' },
+    { slug: 'tokyo-night', label: 'Tokyo Night', group: 'dark' },
+    { slug: 'catppuccin-mocha', label: 'Catppuccin Mocha', group: 'dark' },
+    { slug: 'catppuccin-macchiato', label: 'Catppuccin Macchiato', group: 'dark' },
+    { slug: 'catppuccin-frappe', label: 'Catppuccin Frappe', group: 'dark' },
+    { slug: 'everforest-dark', label: 'Everforest Dark', group: 'dark' },
+    { slug: 'kanagawa', label: 'Kanagawa', group: 'dark' },
+    { slug: 'night-owl', label: 'Night Owl', group: 'dark' },
+    { slug: 'ayu-dark', label: 'Ayu Dark', group: 'dark' },
+    { slug: 'ayu-mirage', label: 'Ayu Mirage', group: 'dark' },
+    { slug: 'rose-pine', label: 'Rosé Pine', group: 'dark' },
+    { slug: 'rose-pine-moon', label: 'Rosé Pine Moon', group: 'dark' },
+    { slug: 'oxocarbon', label: 'Oxocarbon', group: 'dark' },
+    { slug: 'tomorrow-night', label: 'Tomorrow Night', group: 'dark' },
+    { slug: 'tomorrow-night-bright', label: 'Tomorrow Night Bright', group: 'dark' },
+    { slug: 'tango-dark', label: 'Tango Dark', group: 'dark' },
+    { slug: 'ubuntu', label: 'Ubuntu', group: 'dark' },
+    { slug: 'afterglow', label: 'Afterglow', group: 'dark' },
+    { slug: 'argonaut', label: 'Argonaut', group: 'dark' },
+    { slug: 'atom', label: 'Atom', group: 'dark' },
+    { slug: 'batman', label: 'Batman', group: 'dark' },
+    { slug: 'solarized-light', label: 'Solarized Light', group: 'light' },
+    { slug: 'gruvbox-light', label: 'Gruvbox Light', group: 'light' },
+    { slug: 'one-light', label: 'One Light', group: 'light' },
+    { slug: 'catppuccin-latte', label: 'Catppuccin Latte', group: 'light' },
+    { slug: 'everforest-light', label: 'Everforest Light', group: 'light' },
+    { slug: 'kanagawa-lotus', label: 'Kanagawa Lotus', group: 'light' },
+    { slug: 'ayu-light', label: 'Ayu Light', group: 'light' },
+    { slug: 'rose-pine-dawn', label: 'Rosé Pine Dawn', group: 'light' },
+  ],
+  hub: [],
+};
+const THEME_DEFAULT_PALETTE = { phosphor: 'p1-green', bbs: 'bbs-amber', terminal: 'solarized-dark', hub: null };
 function storedTheme() {
   try { return localStorage.getItem(THEME_KEY) || 'phosphor'; } catch { return 'phosphor'; }
 }
-function storedScheme() {
-  try { return localStorage.getItem(SCHEME_KEY) || 'solarized-dark'; } catch { return 'solarized-dark'; }
+function storedPalette() {
+  try { return localStorage.getItem(PALETTE_KEY); } catch { return null; }
+}
+function migrateScheme() {
+  // one-time: the old hardchatsScheme value (a terminal scheme slug)
+  // becomes the palette, so existing terminal users keep their
+  // scheme instead of resetting to solarized-dark. the legacy key
+  // is removed either way.
+  try {
+    const old = localStorage.getItem(SCHEME_KEY);
+    if (old) {
+      if (!localStorage.getItem(PALETTE_KEY) && PALETTES.terminal.some((p) => p.slug === old)) localStorage.setItem(PALETTE_KEY, old);
+      localStorage.removeItem(SCHEME_KEY);
+    }
+  } catch { /* no storage */ }
+}
+function paletteList(theme) { return PALETTES[theme] || []; }
+function buildPaletteOptions(theme) {
+  const sel = document.getElementById('paletteSelect');
+  if (!sel) return;
+  sel.textContent = '';
+  const groups = {};
+  for (const p of paletteList(theme)) {
+    const g = p.group || '';
+    if (g && !groups[g]) {
+      groups[g] = document.createElement('optgroup');
+      groups[g].label = g;
+      sel.appendChild(groups[g]);
+    }
+    const opt = document.createElement('option');
+    opt.value = p.slug;
+    opt.textContent = p.label;
+    if (g) groups[g].appendChild(opt);
+    else sel.appendChild(opt);
+  }
+}
+function applyPalette(name, persist) {
+  // resolves the name against the CURRENT theme's palettes; a name
+  // that belongs to another theme falls back to this theme's default
+  // WITHOUT persisting, so switching themes never clobbers the stored
+  // palette of the theme you came from (switching back restores it).
+  const theme = document.documentElement.dataset.theme || 'phosphor';
+  const list = paletteList(theme);
+  const value = list.some((p) => p.slug === name) ? name : THEME_DEFAULT_PALETTE[theme];
+  if (value) {
+    document.documentElement.dataset.palette = value;
+    if (persist) {
+      try { localStorage.setItem(PALETTE_KEY, value); } catch { /* no storage */ }
+    }
+  } else {
+    delete document.documentElement.dataset.palette;
+  }
+  const sel = document.getElementById('paletteSelect');
+  if (sel) sel.value = value || '';
 }
 function applyTheme(name) {
   const value = THEMES.includes(name) ? name : 'phosphor';
   document.documentElement.dataset.theme = value;
   const sel = document.getElementById('themeSelect');
   if (sel) sel.value = value;
-  const row = document.getElementById('schemeRow');
-  if (row) row.hidden = value !== 'terminal';
+  const row = document.getElementById('paletteRow');
+  if (row) row.hidden = paletteList(value).length <= 1;
+  // the font follows the theme: switch to this theme's preferred font.
+  // a manual font pick afterwards persists until the next theme change.
+  applyFont(THEME_FONTS[value]);
+  buildPaletteOptions(value);
+  applyPalette(storedPalette(), false);
+  // leaving the hub theme stills its living background (the system's
+  // own off-switch); entering it loads the hub scripts once.
+  if (value === 'hub') {
+    document.body.classList.remove('bg-off');
+    if (window.__hardchatsHubBg) window.__hardchatsHubBg.ensure();
+  } else {
+    document.body.classList.add('bg-off');
+  }
   try { localStorage.setItem(THEME_KEY, value); } catch { /* no storage */ }
-}
-function applyScheme(name) {
-  const value = SCHEMES.includes(name) ? name : 'solarized-dark';
-  document.documentElement.dataset.scheme = value;
-  const sel = document.getElementById('schemeSelect');
-  if (sel) sel.value = value;
-  try { localStorage.setItem(SCHEME_KEY, value); } catch { /* no storage */ }
 }
 let selfNick = null;         // daemon nick, from the status pill — "you" in the user list
 let usersUpdatedAt = null;   // ts of the user-list snapshot currently shown
@@ -1326,13 +1446,17 @@ if (settingsBtn && settingsPanel) {
   });
 }
 if (fontSelect) fontSelect.addEventListener('change', () => applyFont(fontSelect.value));
-applyFont(storedFont());
 const themeSelect = document.getElementById('themeSelect');
-const schemeSelect = document.getElementById('schemeSelect');
+const paletteSelect = document.getElementById('paletteSelect');
 if (themeSelect) themeSelect.addEventListener('change', () => applyTheme(themeSelect.value));
-if (schemeSelect) schemeSelect.addEventListener('change', () => applyScheme(schemeSelect.value));
+if (paletteSelect) paletteSelect.addEventListener('change', () => applyPalette(paletteSelect.value, true));
+// read the stored font BEFORE applyTheme: picking a theme switches the
+// font to its preferred font and persists it, which would overwrite a
+// manual pick before it could be restored.
+migrateScheme();
+const savedFont = storedFont();
 applyTheme(storedTheme());
-applyScheme(storedScheme());
+if (savedFont !== null) applyFont(savedFont);
 
 // a full page reload, for the home-screen web app, which has no
 // browser chrome and therefore no refresh button of its own. a real

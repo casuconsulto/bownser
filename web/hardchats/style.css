@@ -3,8 +3,10 @@
    self-hosted in ./fonts/ (wtfpl). */
 
 /* font faces + per-font stacks live in fonts.css (generated); theme
-   palettes live in themes.css (generated). this file holds the base
-   phosphor palette and the layout. */
+   color palettes live in themes.css (generated). this file holds the
+   base phosphor palette, the layout, and the theme reskins — a theme
+   is a visual language (chrome, borders, textures, motion), not a
+   recolor. the hub's living-background layers live in hub-bg.css. */
 
 :root {
   --bg: #050505;
@@ -303,6 +305,90 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .users.collapsed .user-list, .users.collapsed .user-empty, .users.collapsed #userMeta { display: none; }
 .users.collapsed .users-head { flex-direction: column; align-items: center; padding: 10px 0; }
 .users.collapsed .users-toggle { writing-mode: vertical-rl; }
+
+/* theme reskins — a theme is a visual language, not a recolor. the
+   colors per theme/palette live in themes.css (generated); these are
+   the chrome, borders, textures and motion that make each theme read
+   as itself at a glance. phosphor (the base look) is crt: glow,
+   vignette, a slow flicker. bbs is ansi framing: double borders,
+   square corners, uppercase heads, bracketed nicks. terminal is
+   window chrome: a title bar with traffic lights, a $ prompt and a
+   block cursor, tight spacing, mono everywhere. hub is the site's
+   living background (hub-bg.css) + a banded heading and a blinking
+   cursor — its panes go square like the hub's cards. */
+@keyframes blink-block { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+/* bbs, terminal and hub are square-cornered languages; phosphor keeps the soft radius. */
+[data-theme="bbs"] .channels, [data-theme="bbs"] .chat, [data-theme="bbs"] .settings,
+[data-theme="bbs"] .ctx-menu, [data-theme="bbs"] .pill, [data-theme="bbs"] button,
+[data-theme="bbs"] input, [data-theme="bbs"] .composer textarea, [data-theme="bbs"] .preview-file,
+[data-theme="bbs"] .preview-item img, [data-theme="bbs"] .preview-video, [data-theme="bbs"] .preview-wave,
+[data-theme="bbs"] .preview-remove,
+[data-theme="terminal"] .channels, [data-theme="terminal"] .chat, [data-theme="terminal"] .settings,
+[data-theme="terminal"] .ctx-menu, [data-theme="terminal"] .pill, [data-theme="terminal"] button,
+[data-theme="terminal"] input, [data-theme="terminal"] .composer textarea, [data-theme="terminal"] .preview-file,
+[data-theme="terminal"] .preview-item img, [data-theme="terminal"] .preview-video, [data-theme="terminal"] .preview-wave,
+[data-theme="terminal"] .preview-remove,
+[data-theme="hub"] .channels, [data-theme="hub"] .chat, [data-theme="hub"] .settings,
+[data-theme="hub"] .ctx-menu, [data-theme="hub"] .pill, [data-theme="hub"] button,
+[data-theme="hub"] input, [data-theme="hub"] .composer textarea, [data-theme="hub"] .preview-file,
+[data-theme="hub"] .preview-item img, [data-theme="hub"] .preview-video, [data-theme="hub"] .preview-wave,
+[data-theme="hub"] .preview-remove { border-radius: 0; }
+
+/* phosphor: crt glow on the header, a vignette over the frame, and a
+   slow brightness flicker on the scanlines. subtle on purpose — the
+   log itself stays readable. */
+[data-theme="phosphor"] .scanlines {
+  box-shadow: inset 0 0 140px rgba(0,0,0,.6);
+  animation: phosphor-flicker 5s ease-in-out infinite alternate;
+}
+@keyframes phosphor-flicker { from { opacity: .48; } to { opacity: .56; } }
+[data-theme="phosphor"] h1, [data-theme="phosphor"] .chan-label, [data-theme="phosphor"] .sigil {
+  text-shadow: 0 0 8px color-mix(in srgb, var(--green) 55%, transparent);
+}
+
+/* bbs: ansi box-drawing frames (double borders), uppercase heads,
+   bracketed nicks. the brackets are ::before/::after, so they never
+   touch the nick text the js reads. */
+[data-theme="bbs"] .channels, [data-theme="bbs"] .chat { border: 3px double var(--line); }
+[data-theme="bbs"] .top { border-bottom: 3px double var(--line); }
+[data-theme="bbs"] .composer { border-top: 3px double var(--line); }
+[data-theme="bbs"] .settings, [data-theme="bbs"] .ctx-menu { border: 3px double var(--line); }
+[data-theme="bbs"] h1 { text-transform: uppercase; letter-spacing: .12em; }
+[data-theme="bbs"] .chan-head, [data-theme="bbs"] .users-toggle { text-transform: uppercase; letter-spacing: .14em; }
+[data-theme="bbs"] .msg .nick::before { content: "<"; }
+[data-theme="bbs"] .msg .nick::after { content: ">"; }
+
+/* terminal: the header becomes a window title bar (traffic lights +
+   title), the composer a shell prompt with a block cursor, spacing
+   tightens up and the input goes mono. */
+[data-theme="terminal"] .top {
+  border: 1px solid var(--line); background: var(--pane);
+  padding: 6px 12px; align-items: center;
+}
+[data-theme="terminal"] .top::before {
+  content: ""; flex: 0 0 auto; width: 48px; height: 12px;
+  background:
+    radial-gradient(circle at 6px 6px, #ff5f57 0 5px, transparent 6px),
+    radial-gradient(circle at 22px 6px, #febc2e 0 5px, transparent 6px),
+    radial-gradient(circle at 38px 6px, #28c840 0 5px, transparent 6px);
+}
+[data-theme="terminal"] .chan-label::before { content: "$ "; color: var(--green); }
+[data-theme="terminal"] .chan-label::after { content: "▊"; color: var(--green); animation: blink-block 1.06s steps(1) infinite; }
+[data-theme="terminal"] .log { line-height: 1.45; }
+[data-theme="terminal"] .msg { padding: 0; }
+[data-theme="terminal"] .chan-list li button { padding: 6px 12px; }
+[data-theme="terminal"] .composer textarea { font-family: var(--mono); }
+
+/* hub: the living background (hub-bg.css) does the heavy lifting; here
+   is the blinking block cursor after the channel, the hub's promptline
+   treatment. the banded h1 + glitch classes live in hub-bg.css. */
+[data-theme="hub"] .chan-label::after { content: "▊"; color: var(--green); animation: blink-block 1.06s steps(1) infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="phosphor"] .scanlines { animation: none; }
+  [data-theme="terminal"] .chan-label::after, [data-theme="hub"] .chan-label::after { animation: none; }
+}
 
 @media (max-width: 700px) {
   /* stacked layout: no clamped row, no definite height — the page

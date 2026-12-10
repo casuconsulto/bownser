@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-font="gohu" data-theme="phosphor" data-scheme="solarized-dark">
+<html lang="en" data-font="gohu" data-theme="phosphor" data-palette="p1-green">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/hardchats/style.css">
 <link rel="stylesheet" href="/hardchats/fonts.css">
 <link rel="stylesheet" href="/hardchats/themes.css">
+<link rel="stylesheet" href="/hardchats/hub-bg.css">
 <link rel="manifest" href="/hardchats/manifest.webmanifest">
 <meta name="theme-color" content="#050505">
 <link rel="apple-touch-icon" href="/hardchats/icon-180.png">
@@ -16,6 +17,17 @@
 </head>
 <body>
 <div class="scanlines" aria-hidden="true"></div>
+<!-- hub theme living background (hub-bg.css + hub-bg.js): the hub's own
+     layers, display:none unless [data-theme="hub"]. -->
+<canvas id="glyphField" aria-hidden="true"></canvas>
+<div class="hub-pulse" aria-hidden="true"></div>
+<div id="matrixLayer" aria-hidden="true"></div>
+<div id="pockets" aria-hidden="true"></div>
+<div id="scanSweep" aria-hidden="true"></div>
+<canvas id="vhsStatic" aria-hidden="true"></canvas>
+<div class="hub-edge" aria-hidden="true"></div>
+<div class="hub-tracking" aria-hidden="true"></div>
+<div id="fx" aria-hidden="true"></div>
 <div class="wrap">
 
   <header class="top">
@@ -61,55 +73,16 @@
     </select>
     <label for="themeSelect">theme</label>
     <select id="themeSelect">
-      <option value="phosphor">Phosphor (current)</option>
+      <option value="phosphor">Phosphor</option>
       <option value="bbs">BBS</option>
       <option value="terminal">Terminal</option>
       <option value="hub">Hub</option>
     </select>
-    <div id="schemeRow" hidden>
-      <label for="schemeSelect">terminal scheme</label>
-      <select id="schemeSelect">
-        <optgroup label="dark">
-          <option value="solarized-dark">Solarized Dark</option>
-          <option value="monokai">Monokai</option>
-          <option value="dracula">Dracula</option>
-          <option value="nord">Nord</option>
-          <option value="gruvbox-dark">Gruvbox Dark</option>
-          <option value="one-dark">One Dark</option>
-          <option value="tokyo-night">Tokyo Night</option>
-          <option value="catppuccin-mocha">Catppuccin Mocha</option>
-          <option value="catppuccin-macchiato">Catppuccin Macchiato</option>
-          <option value="catppuccin-frappe">Catppuccin Frappe</option>
-          <option value="everforest-dark">Everforest Dark</option>
-          <option value="kanagawa">Kanagawa</option>
-          <option value="night-owl">Night Owl</option>
-          <option value="ayu-dark">Ayu Dark</option>
-          <option value="ayu-mirage">Ayu Mirage</option>
-          <option value="rose-pine">Rosé Pine</option>
-          <option value="rose-pine-moon">Rosé Pine Moon</option>
-          <option value="oxocarbon">Oxocarbon</option>
-          <option value="tomorrow-night">Tomorrow Night</option>
-          <option value="tomorrow-night-bright">Tomorrow Night Bright</option>
-          <option value="tango-dark">Tango Dark</option>
-          <option value="ubuntu">Ubuntu</option>
-          <option value="afterglow">Afterglow</option>
-          <option value="argonaut">Argonaut</option>
-          <option value="atom">Atom</option>
-          <option value="batman">Batman</option>
-        </optgroup>
-        <optgroup label="light">
-          <option value="solarized-light">Solarized Light</option>
-          <option value="gruvbox-light">Gruvbox Light</option>
-          <option value="one-light">One Light</option>
-          <option value="catppuccin-latte">Catppuccin Latte</option>
-          <option value="everforest-light">Everforest Light</option>
-          <option value="kanagawa-lotus">Kanagawa Lotus</option>
-          <option value="ayu-light">Ayu Light</option>
-          <option value="rose-pine-dawn">Rosé Pine Dawn</option>
-        </optgroup>
-      </select>
+    <div id="paletteRow" hidden>
+      <label for="paletteSelect">palette</label>
+      <select id="paletteSelect"></select>
     </div>
-    <p class="note">fonts + themes are self-hosted here — no external loads. the symbols font also sits behind every other font, so nerd glyphs render in any of them.</p>
+    <p class="note">a theme is a whole look — the font follows it, and the palette is the color scheme inside it. everything is self-hosted here, no external loads. the symbols font sits behind every other font, so nerd glyphs render in any of them.</p>
   </div>
 
   <section id="loginView" class="login" hidden>
@@ -167,6 +140,7 @@
   <div id="ctxMenu" class="ctx-menu" hidden></div>
 
 </div>
+<script src="/hardchats/hub-bg.js"></script>
 <script src="/hardchats/app.js"></script>
 </body>
 </html>
