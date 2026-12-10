@@ -49,7 +49,7 @@ try { describeImages = localStorage.getItem('describeImages') === '1'; } catch {
 // fonts.css + one <option> in the settings panel.
 const FONT_KEY = 'hardchatsFont';
 const FONT_DEFAULT = 'gohu';
-const FONTS = ['gohu', '3270', 'bigblueterm', 'daddytimemono', 'departuremono', 'fantasquesansm', 'hack', 'heavydata', 'hurmit', 'iosevkatermslab', 'lekton', 'monofur', 'monoid', 'mononoki', 'mplus', 'opendyslexic', 'profont', 'proggyclean', 'shuretechmono', 'terminess', 'symbols', 'system'];
+const FONTS = ['gohu', '3270', 'bigblueterm', 'daddytimemono', 'departuremono', 'fantasquesansm', 'hack', 'heavydata', 'hurmit', 'iosevkatermslab', 'lekton', 'monofur', 'monoid', 'mononoki', 'mplus', 'opendyslexic', 'profont', 'proggyclean', 'shuretechmono', 'terminess', 'system'];
 function storedFont() {
   try { return localStorage.getItem(FONT_KEY) || FONT_DEFAULT; } catch { return FONT_DEFAULT; }
 }
