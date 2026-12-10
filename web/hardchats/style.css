@@ -2,23 +2,9 @@
    no google fonts, no external assets: the only webfont is gohu,
    self-hosted in ./fonts/ (wtfpl). */
 
-/* gohufont 14px, vector square build — the bitmap drawn as square
-   outlines, so it scales; 14px is the design size, so whole multiples
-   of it stay pixel-crisp. regular + bold, matched pair. */
-@font-face {
-  font-family: "GohuFont";
-  src: url("./fonts/gohufont-regular-14px-square.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "GohuFont";
-  src: url("./fonts/gohufont-bold-14px-square.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
+/* font faces + per-font stacks live in fonts.css (generated); theme
+   palettes live in themes.css (generated). this file holds the base
+   phosphor palette and the layout. */
 
 :root {
   --bg: #050505;
@@ -34,15 +20,10 @@
   --red: #ff5555;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-}
-
-/* font choice, set on <html> by the settings panel (app.js) and stored
-   in localStorage. gohu is the default; system keeps the plain stacks
-   above. adding a font later is one @font-face + one rule here + one
-   <option> in the panel. */
-:root[data-font="gohu"] {
-  --mono: "GohuFont", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  --sans: "GohuFont", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* own-message body + text on the green buttons. themes override both
+     (themes.css) so they stay readable on light grounds too. */
+  --out: #ffe1a8;
+  --on-green: #04140a;
 }
 
 * { box-sizing: border-box; }
@@ -88,7 +69,7 @@ h1 { margin: 0; font-size: 22px; letter-spacing: .04em; color: var(--green); fon
 
 button, input { font-family: var(--sans); font-size: 14px; }
 button {
-  background: var(--green); color: #04140a; border: 0; border-radius: 4px;
+  background: var(--green); color: var(--on-green); border: 0; border-radius: 4px;
   padding: 8px 14px; font-weight: 700; cursor: pointer;
 }
 button:hover { filter: brightness(1.15); }
@@ -181,6 +162,8 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
   display: block; font-family: var(--mono); font-size: 12px;
   color: var(--muted); margin-bottom: 6px;
 }
+.settings label:not(:first-child) { margin-top: 10px; }
+.settings [hidden] { display: none; }
 .settings select {
   width: 100%; background: var(--pane); color: var(--text);
   border: 1px solid var(--line); border-radius: 4px;
@@ -222,7 +205,7 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .msg .body a { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .msg.action .ts, .msg.action .nick, .msg.action .body { color: var(--pink); font-style: italic; }
 .msg.out .nick { color: var(--amber); }
-.msg.out .body { color: #ffe1a8; }
+.msg.out .body { color: var(--out); }
 .msg.out.pending { opacity: .55; }
 .msg.out.pending .body::after { content: " …"; color: var(--muted); }
 .msg.sys { color: var(--muted); font-style: italic; }

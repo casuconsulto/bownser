@@ -1,10 +1,12 @@
 <!doctype html>
-<html lang="en" data-font="gohu">
+<html lang="en" data-font="gohu" data-theme="phosphor" data-scheme="solarized-dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>hardchats — irc</title>
 <link rel="stylesheet" href="/hardchats/style.css">
+<link rel="stylesheet" href="/hardchats/fonts.css">
+<link rel="stylesheet" href="/hardchats/themes.css">
 <link rel="manifest" href="/hardchats/manifest.webmanifest">
 <meta name="theme-color" content="#050505">
 <link rel="apple-touch-icon" href="/hardchats/icon-180.png">
@@ -36,9 +38,79 @@
     <label for="fontSelect">font</label>
     <select id="fontSelect">
       <option value="gohu">GohuFont</option>
+      <option value="3270">3270</option>
+      <option value="bigblueterm">BigBlueTerm</option>
+      <option value="daddytimemono">DaddyTimeMono</option>
+      <option value="departuremono">DepartureMono</option>
+      <option value="fantasquesansm">FantasqueSansM</option>
+      <option value="hack">Hack</option>
+      <option value="heavydata">HeavyData</option>
+      <option value="hurmit">Hurmit</option>
+      <option value="iosevkatermslab">IosevkaTermSlab</option>
+      <option value="lekton">Lekton</option>
+      <option value="monofur">Monofur</option>
+      <option value="monoid">Monoid</option>
+      <option value="mononoki">Mononoki</option>
+      <option value="mplus">M+</option>
+      <option value="opendyslexic">OpenDyslexic</option>
+      <option value="profont">ProFont</option>
+      <option value="proggyclean">ProggyClean</option>
+      <option value="shuretechmono">ShureTechMono</option>
+      <option value="terminess">Terminess</option>
+      <option value="symbols">Symbols</option>
       <option value="system">System mono</option>
     </select>
-    <p class="note">gohu is self-hosted here — no external font loads. more fonts can be added as options.</p>
+    <label for="themeSelect">theme</label>
+    <select id="themeSelect">
+      <option value="phosphor">Phosphor (current)</option>
+      <option value="bbs">BBS</option>
+      <option value="terminal">Terminal</option>
+      <option value="hub">Hub</option>
+    </select>
+    <div id="schemeRow" hidden>
+      <label for="schemeSelect">terminal scheme</label>
+      <select id="schemeSelect">
+        <optgroup label="dark">
+          <option value="solarized-dark">Solarized Dark</option>
+          <option value="monokai">Monokai</option>
+          <option value="dracula">Dracula</option>
+          <option value="nord">Nord</option>
+          <option value="gruvbox-dark">Gruvbox Dark</option>
+          <option value="one-dark">One Dark</option>
+          <option value="tokyo-night">Tokyo Night</option>
+          <option value="catppuccin-mocha">Catppuccin Mocha</option>
+          <option value="catppuccin-macchiato">Catppuccin Macchiato</option>
+          <option value="catppuccin-frappe">Catppuccin Frappe</option>
+          <option value="everforest-dark">Everforest Dark</option>
+          <option value="kanagawa">Kanagawa</option>
+          <option value="night-owl">Night Owl</option>
+          <option value="ayu-dark">Ayu Dark</option>
+          <option value="ayu-mirage">Ayu Mirage</option>
+          <option value="rose-pine">Rosé Pine</option>
+          <option value="rose-pine-moon">Rosé Pine Moon</option>
+          <option value="oxocarbon">Oxocarbon</option>
+          <option value="tomorrow-night">Tomorrow Night</option>
+          <option value="tomorrow-night-bright">Tomorrow Night Bright</option>
+          <option value="tango-dark">Tango Dark</option>
+          <option value="ubuntu">Ubuntu</option>
+          <option value="afterglow">Afterglow</option>
+          <option value="argonaut">Argonaut</option>
+          <option value="atom">Atom</option>
+          <option value="batman">Batman</option>
+        </optgroup>
+        <optgroup label="light">
+          <option value="solarized-light">Solarized Light</option>
+          <option value="gruvbox-light">Gruvbox Light</option>
+          <option value="one-light">One Light</option>
+          <option value="catppuccin-latte">Catppuccin Latte</option>
+          <option value="everforest-light">Everforest Light</option>
+          <option value="kanagawa-lotus">Kanagawa Lotus</option>
+          <option value="ayu-light">Ayu Light</option>
+          <option value="rose-pine-dawn">Rosé Pine Dawn</option>
+        </optgroup>
+      </select>
+    </div>
+    <p class="note">fonts + themes are self-hosted here — no external loads. the symbols font also sits behind every other font, so nerd glyphs render in any of them.</p>
   </div>
 
   <section id="loginView" class="login" hidden>

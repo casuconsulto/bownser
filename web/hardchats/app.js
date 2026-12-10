@@ -46,18 +46,51 @@ try { describeImages = localStorage.getItem('describeImages') === '1'; } catch {
 // font choice: gohu is the default, system mono is the fallback; the
 // choice persists in localStorage and is applied on load. adding a
 // font later is one @font-face + one :root[data-font] rule in
-// style.css + one <option> in the settings panel.
+// fonts.css + one <option> in the settings panel.
 const FONT_KEY = 'hardchatsFont';
 const FONT_DEFAULT = 'gohu';
+const FONTS = ['gohu', '3270', 'bigblueterm', 'daddytimemono', 'departuremono', 'fantasquesansm', 'hack', 'heavydata', 'hurmit', 'iosevkatermslab', 'lekton', 'monofur', 'monoid', 'mononoki', 'mplus', 'opendyslexic', 'profont', 'proggyclean', 'shuretechmono', 'terminess', 'symbols', 'system'];
 function storedFont() {
   try { return localStorage.getItem(FONT_KEY) || FONT_DEFAULT; } catch { return FONT_DEFAULT; }
 }
 function applyFont(name) {
-  const value = name === 'system' ? 'system' : 'gohu';
+  const value = FONTS.includes(name) ? name : FONT_DEFAULT;
   document.documentElement.dataset.font = value;
   const sel = document.getElementById('fontSelect');
   if (sel) sel.value = value;
   try { localStorage.setItem(FONT_KEY, value); } catch { /* no storage */ }
+}
+
+// theme choice: phosphor is the current look and the default; bbs and
+// hub are single palettes, terminal picks a scheme from the scheme
+// select (shown only for terminal). all persist in localStorage;
+// themes.css holds the palettes (generated — see
+// ~/workspace/cloud-box/themes/).
+const THEME_KEY = 'hardchatsTheme';
+const SCHEME_KEY = 'hardchatsScheme';
+const THEMES = ['phosphor', 'bbs', 'terminal', 'hub'];
+const SCHEMES = ['solarized-dark', 'solarized-light', 'monokai', 'dracula', 'nord', 'gruvbox-dark', 'gruvbox-light', 'one-dark', 'one-light', 'tokyo-night', 'catppuccin-mocha', 'catppuccin-latte', 'catppuccin-macchiato', 'catppuccin-frappe', 'everforest-dark', 'everforest-light', 'kanagawa', 'kanagawa-lotus', 'night-owl', 'ayu-dark', 'ayu-mirage', 'ayu-light', 'rose-pine', 'rose-pine-moon', 'rose-pine-dawn', 'oxocarbon', 'tomorrow-night', 'tomorrow-night-bright', 'tango-dark', 'ubuntu', 'afterglow', 'argonaut', 'atom', 'batman'];
+function storedTheme() {
+  try { return localStorage.getItem(THEME_KEY) || 'phosphor'; } catch { return 'phosphor'; }
+}
+function storedScheme() {
+  try { return localStorage.getItem(SCHEME_KEY) || 'solarized-dark'; } catch { return 'solarized-dark'; }
+}
+function applyTheme(name) {
+  const value = THEMES.includes(name) ? name : 'phosphor';
+  document.documentElement.dataset.theme = value;
+  const sel = document.getElementById('themeSelect');
+  if (sel) sel.value = value;
+  const row = document.getElementById('schemeRow');
+  if (row) row.hidden = value !== 'terminal';
+  try { localStorage.setItem(THEME_KEY, value); } catch { /* no storage */ }
+}
+function applyScheme(name) {
+  const value = SCHEMES.includes(name) ? name : 'solarized-dark';
+  document.documentElement.dataset.scheme = value;
+  const sel = document.getElementById('schemeSelect');
+  if (sel) sel.value = value;
+  try { localStorage.setItem(SCHEME_KEY, value); } catch { /* no storage */ }
 }
 let selfNick = null;         // daemon nick, from the status pill — "you" in the user list
 let usersUpdatedAt = null;   // ts of the user-list snapshot currently shown
@@ -1294,6 +1327,12 @@ if (settingsBtn && settingsPanel) {
 }
 if (fontSelect) fontSelect.addEventListener('change', () => applyFont(fontSelect.value));
 applyFont(storedFont());
+const themeSelect = document.getElementById('themeSelect');
+const schemeSelect = document.getElementById('schemeSelect');
+if (themeSelect) themeSelect.addEventListener('change', () => applyTheme(themeSelect.value));
+if (schemeSelect) schemeSelect.addEventListener('change', () => applyScheme(schemeSelect.value));
+applyTheme(storedTheme());
+applyScheme(storedScheme());
 
 // a full page reload, for the home-screen web app, which has no
 // browser chrome and therefore no refresh button of its own. a real
