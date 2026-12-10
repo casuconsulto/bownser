@@ -19,6 +19,14 @@ const joinForm = $('joinForm'), joinInput = $('joinInput');
 const statusPill = $('statusPill'), statusMeta = $('statusMeta'), logoutBtn = $('logoutBtn');
 const refreshBtn = $('refreshBtn');
 const pushBtn = $('pushBtn'), pushStatus = $('pushStatus');
+const ctxMenu = $('ctxMenu');
+
+// a conversation is a channel (#chan) or a privmsg partner (a bare
+// nick). the server stores both in the same list, so the client
+// tells them apart by the #/& prefix — same rule as the api.
+function isDm(conv) {
+  return typeof conv === 'string' && conv.length > 0 && !conv.startsWith('#') && !conv.startsWith('&');
+}
 
 let channels = [];
 let current = null;          // current channel name
@@ -29,10 +37,28 @@ let pending = [];            // optimistic own messages awaiting the daemon echo
 let pollTimer = null;
 let authed = false;
 let uploadBusy = false;     // a file upload is in flight — the status line is its, not push's
+let sendBusy = false;       // a text+files send is in flight — one atomic send, no re-submit mid-flight
 let pendingFiles = [];       // staged attachments: [{file, url, peaks}] — url is the preview object url (images + video), peaks the waveform for audio
 let mentionNick = null;      // the mention the composer currently carries, if any — the durable state behind the "nick: " in the box
 let describeImages = false;  // image descriptions are opt-in — off by default, persisted
 try { describeImages = localStorage.getItem('describeImages') === '1'; } catch { /* no storage */ }
+
+// font choice: gohu is the default, system mono is the fallback; the
+// choice persists in localStorage and is applied on load. adding a
+// font later is one @font-face + one :root[data-font] rule in
+// style.css + one <option> in the settings panel.
+const FONT_KEY = 'hardchatsFont';
+const FONT_DEFAULT = 'gohu';
+function storedFont() {
+  try { return localStorage.getItem(FONT_KEY) || FONT_DEFAULT; } catch { return FONT_DEFAULT; }
+}
+function applyFont(name) {
+  const value = name === 'system' ? 'system' : 'gohu';
+  document.documentElement.dataset.font = value;
+  const sel = document.getElementById('fontSelect');
+  if (sel) sel.value = value;
+  try { localStorage.setItem(FONT_KEY, value); } catch { /* no storage */ }
+}
 let selfNick = null;         // daemon nick, from the status pill — "you" in the user list
 let usersUpdatedAt = null;   // ts of the user-list snapshot currently shown
 // channel a notification tap (or a ?channel= link) asked for, applied
@@ -195,6 +221,25 @@ function renderPending(p) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
+// a slash command is not a chat message: it renders as a dimmed
+// system line — » /np — never as a "you: /np" row. local only, no
+// pending id: the daemon never echoes a consumed command back, and
+// nothing in the poll path ever removes a row that isn't pending.
+function renderCommandEcho(text) {
+  const row = document.createElement('div');
+  row.className = 'msg sys cmd';
+  const ts = document.createElement('span');
+  ts.className = 'ts';
+  ts.textContent = fmtTime(Date.now());
+  const body = document.createElement('span');
+  body.className = 'body';
+  body.textContent = '» ' + text;
+  row.append(ts, body);
+  logEl.appendChild(row);
+  emptyState.hidden = true;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
 function renderChannels() {
   channelList.innerHTML = '';
   if (!channels.length) {
@@ -207,6 +252,11 @@ function renderChannels() {
   for (const ch of channels) {
     const li = document.createElement('li');
     if (ch === current) li.className = 'active';
+    if (isDm(ch)) li.className += (li.className ? ' ' : '') + 'dm';
+    // the row carries its conversation for the right-click menu —
+    // the list is rebuilt on every poll, so the menu reads the row,
+    // never a stale closure.
+    li.dataset.conv = ch;
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = ch;
@@ -263,7 +313,7 @@ function renderUsers(data) {
 }
 
 async function pollUsers() {
-  if (!authed || !current) return;
+  if (!authed || !current || isDm(current)) return; // a privmsg has no user list
   const { res, data } = await api('/users?channel=' + encodeURIComponent(current));
   if (res.status === 401) { showLogin(); return; }
   // a transient error keeps the old list; a hard error (400/502) says
@@ -327,7 +377,15 @@ async function poll() {
   const { res, data } = await api('/messages' + q);
   if (res.status === 401) { showLogin(); return; }
   if (!data || !data.ok) return; // transient kv/server error: keep polling
-  if (data.channels) { channels = data.channels; renderChannels(); }
+  if (data.channels) {
+    channels = data.channels;
+    // the conversation on screen stays listed even if the server
+    // hasn't caught up with it yet (a /msg send lands in the list a
+    // poll behind the switch into it) — the list is the server's,
+    // plus wherever you're standing.
+    if (current && !channels.includes(current)) channels = [...channels, current].sort();
+    renderChannels();
+  }
   renderStatus(data.status);
   if (data.messages) appendMessages(data.messages);
 }
@@ -371,6 +429,9 @@ function switchChannel(ch) {
   logEl.innerHTML = '';
   emptyState.hidden = false;
   chanLabel.textContent = ch;
+  // a privmsg has no membership list — the user panel hides and the
+  // log takes the whole pane; a channel brings it back.
+  chatPanel.classList.toggle('no-users', isDm(ch));
   // keep the url honest so a reload, a copy-paste, or a service-worker
   // navigate lands back on this channel, not the first one.
   try {
@@ -412,6 +473,47 @@ async function sendCurrent(kind, text, channel) {
   return true;
 }
 
+// ------------------------------------------------- conversation actions --
+// one implementation each for the slash commands and the right-click
+// menu, so the two can never drift apart.
+
+// open (or switch to) a privmsg conversation with a nick.
+function openDm(nick) {
+  switchChannel(nick);
+}
+
+// leave a channel: the daemon parts it, the server drops it from the
+// list. if it was the one on screen, land on #tcpdirect when it's
+// still listed, else the first remaining conversation, else
+// #tcpdirect as a home base (the server re-seeds it on the next poll).
+async function partChannel(target) {
+  const wasCurrent = target === current;
+  if (!(await sendCurrent('part', '', target))) return false;
+  channels = channels.filter((c) => c !== target);
+  renderChannels();
+  if (wasCurrent) {
+    if (channels.includes('#tcpdirect')) switchChannel('#tcpdirect');
+    else if (channels.length) switchChannel(channels[0]);
+    else switchChannel('#tcpdirect');
+  }
+  return true;
+}
+
+// close a privmsg conversation: no irc traffic (you can't part a
+// query), just drop it from the list. same landing rules as part.
+async function closeConversation(nick) {
+  const wasCurrent = nick === current;
+  if (!(await sendCurrent('close', '', nick))) return false;
+  channels = channels.filter((c) => c !== nick);
+  renderChannels();
+  if (wasCurrent) {
+    if (channels.includes('#tcpdirect')) switchChannel('#tcpdirect');
+    else if (channels.length) switchChannel(channels[0]);
+    else switchChannel('#tcpdirect');
+  }
+  return true;
+}
+
 // the composer is a textarea now: enter sends, shift+enter adds a
 // line. a multiline send goes to the api as one post and comes back as
 // one outbox item per line, so the optimistic rows are per line too —
@@ -426,7 +528,7 @@ function autoGrow() {
 // text in the box, or a staged file. otherwise it's darkened and
 // untappable, so it can't be hit by accident on an empty composer.
 function updateSendState() {
-  sendBtn.disabled = !(msgInput.value.trim() || pendingFiles.length);
+  sendBtn.disabled = sendBusy || !(msgInput.value.trim() || pendingFiles.length);
 }
 
 msgInput.addEventListener('input', autoGrow);
@@ -461,7 +563,7 @@ function stripLeadingMention(text) {
 }
 
 function setMention(nick) {
-  if (!nick || !current) return;
+  if (!nick || !current || isDm(current)) return; // mentioning the one person in a dm is noise
   const body = stripLeadingMention(msgInput.value);
   // a slash command and a mention don't mix — leave the command alone.
   if (body.trimStart().startsWith('/')) return;
@@ -494,6 +596,8 @@ logEl.addEventListener('click', (e) => {
 composer.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!current) return;
+  if (sendBusy) return; // one send at a time — a second enter mid-upload waits, it doesn't eat the new text
+  const channel = current; // the send belongs to the channel it was typed in, even if he switches mid-upload
   const raw = msgInput.value.trim();
   if (!raw && !pendingFiles.length) return;
   msgInput.value = '';
@@ -507,7 +611,19 @@ composer.addEventListener('submit', async (e) => {
   mentionNick = null;
   const body = mention ? stripMention(raw, mention) : raw;
 
-  if (raw) {
+  // any send with staged files uploads them first and sends their
+  // messages — image first, then the text or command — so enter
+  // always cleans the input area out. a failed file comes back into
+  // the composer for retry. sendBusy stays set until the whole send
+  // is done.
+  const hasFiles = pendingFiles.length > 0;
+  if (hasFiles) { sendBusy = true; updateSendState(); }
+  try {
+    if (hasFiles) {
+      const items = await uploadPendingFiles();
+      await sendFileTexts(items, channel);
+    }
+    if (!raw) return;
     // slash commands are single-line only: a multiline paste starting
     // with /join is a message, not a command.
     if (!body.includes('\n') && body.startsWith('/join ')) {
@@ -517,33 +633,65 @@ composer.addEventListener('submit', async (e) => {
       if (await sendCurrent('join', '', target)) switchChannel(target);
       return;
     }
-    if (body === '/part') {
-      const parted = current;
-      if (await sendCurrent('part', '')) {
-        // the server drops the parted channel from the ui list on the
-        // next poll; don't sit on its empty log. back to #tcpdirect,
-        // unless that's the one you just parted.
-        if (parted && parted !== '#tcpdirect') switchChannel('#tcpdirect');
+    if (!body.includes('\n') && body.startsWith('/msg ')) {
+      const m = body.match(/^\/msg\s+(\S+)\s+([\s\S]+)$/);
+      const nick = m && m[1];
+      const text = m && m[2] ? m[2].trim() : '';
+      if (!nick || !text) {
+        setTransientStatus('usage: /msg <nick> <message>');
+        return;
+      }
+      if (nick.startsWith('#') || nick.startsWith('&')) {
+        setTransientStatus('/msg is for nicks — /join #chan to join a channel.');
+        return;
+      }
+      // open the conversation first, then send into it as a dm: the
+      // outbox item carries the bare nick as its channel, and the
+      // daemon privmsgs it with no further changes.
+      openDm(nick);
+      if (await sendCurrent('message', text, nick)) {
+        const optimistic = { id: 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), ts: Date.now(), channel: nick, text, kind: 'message' };
+        pending.push(optimistic);
+        renderPending(optimistic);
       }
       return;
     }
+    if (!body.includes('\n') && /^\/part(?:\s+(.+))?$/.test(body)) {
+      const arg = (body.match(/^\/part(?:\s+(.+))?$/) || [])[1];
+      const target = arg ? arg.trim() : current;
+      if (!target) return;
+      // in a privmsg, /part closes the conversation — there is no irc
+      // part for a query. with an argument, the target decides: a
+      // channel is parted, a nick is closed.
+      if (isDm(target)) await closeConversation(target);
+      else await partChannel(target);
+      return;
+    }
+    // any other single-line slash command (/np, /np true, /foo):
+    // still sent to the outbox exactly as before — the daemon
+    // consumes the ones it knows — but rendered locally as a command
+    // echo (» /np), never as a "you: /np" chat row. /me stays an
+    // action, as before.
+    if (!body.includes('\n') && body.startsWith('/') && !body.startsWith('/me ')) {
+      if (await sendCurrent('message', body)) renderCommandEcho(body);
+      return;
+    }
+    // plain message: text goes out after the files — image first,
+    // then text.
     let kind = 'message';
     let text = raw;
     if (body.startsWith('/me ')) { kind = 'action'; text = body.slice(4); }
     const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (!lines.length) return;
-    if (await sendCurrent(kind, text)) {
+    if (lines.length && await sendCurrent(kind, text, channel)) {
       for (const line of lines) {
-        const optimistic = { id: 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), ts: Date.now(), channel: current, text: line, kind };
+        const optimistic = { id: 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), ts: Date.now(), channel, text: line, kind };
         pending.push(optimistic);
         renderPending(optimistic);
       }
     }
+  } finally {
+    sendBusy = false; updateSendState();
   }
-  // staged attachments go after the text, one message per file, in
-  // order. a file that fails stays staged, so send can be hit again
-  // to retry it — or × to drop it.
-  await sendPendingFiles();
 });
 
 // -------------------------------------------------------- file upload ---
@@ -551,17 +699,21 @@ composer.addEventListener('submit', async (e) => {
 // json file on the composer with a preview — nothing sends until send
 // is hit. then, per file: GET /api/bouncer/upload-token -> POST the
 // file to the up-service as multipart {file, token, describe?} -> on
-// success, send ONE message via the existing /send: "<url> —
+// success uploadFile returns the message text ("<url> —
 // <description>" for images when the describe toggle is on, just the
-// url otherwise (descriptions are opt-in, off by default — the
+// url otherwise; descriptions are opt-in, off by default — the
 // up-service only describes when describe=1, and never for audio,
-// video, text or json). the sent url linkifies via linkifyText, same
-// as any pasted link. on any failure the status line says so in plain
-// text and the file stays staged, so send can be hit again to retry
-// it. the send api and the daemon are untouched. the up-service lives
-// at up.casuconsulto.click (no port — caddy holds 443 since dec 9);
-// the status line doubles as the upload progress line while an upload
-// is running.
+// video, text or json). the caller sends it, so the text and the
+// files land together instead of the text racing ahead of a
+// still-describing image. the sent url linkifies via linkifyText, same
+// as any pasted link. onPhase reports the phase for the log row
+// ("describing" once the describe starts). on any failure the status
+// line says so in plain text, uploadFile returns null, and the file
+// stays staged, so send can be hit again to retry it. the send api
+// and the daemon are untouched. the up-service lives at
+// up.casuconsulto.click (no port — caddy holds 443 since dec 9); the
+// status line doubles as the upload progress line while an upload is
+// running.
 
 function setUploadStatus(text) {
   pushStatus.hidden = false;
@@ -581,19 +733,19 @@ function setTransientStatus(text, ms = 8000) {
   statusTimer = setTimeout(() => { statusTimer = null; refreshPushUi(); }, ms);
 }
 
-async function uploadFile(file) {
-  if (!current) { setUploadStatus('upload: pick a channel first.'); return false; }
+async function uploadFile(file, onPhase) {
+  if (!current) { setUploadStatus('upload: pick a channel first.'); return null; }
   const isImage = file && file.type && file.type.startsWith('image/');
   if (!isImage && !isUploadable(file)) {
     setUploadStatus('upload: only images, audio, video, text and json — jpeg, png, webp, gif, heic, mp3, wav, ogg, m4a, mp4, webm, mov, txt, json.');
-    return false;
+    return null;
   }
-  if (uploadBusy) return false;
+  if (uploadBusy) return null;
   uploadBusy = true;
   try {
     setUploadStatus('uploading…');
     const { res, data } = await api('/upload-token');
-    if (res.status === 401) { showLogin(); return false; }
+    if (res.status === 401) { showLogin(); return null; }
     if (!res.ok || !data || !data.ok || !data.token || !data.uploadUrl) {
       throw new Error((data && data.error) || ('token failed: ' + res.status));
     }
@@ -603,10 +755,10 @@ async function uploadFile(file) {
     // descriptions are opt-in (off by default): only ask for one when
     // the toggle is on and this file is an image. audio, video, text
     // and json never get described, so no describing state for them —
-    // the upload goes straight to the send below.
+    // the upload goes straight to the return below.
     const wantDescribe = isImage && describeImages;
     if (wantDescribe) form.append('describe', '1');
-    if (wantDescribe) setUploadStatus('describing…');
+    if (wantDescribe) { setUploadStatus('describing…'); if (onPhase) onPhase('describing'); }
     const upRes = await fetch(data.uploadUrl, { method: 'POST', body: form });
     let upData = null;
     try { upData = await upRes.json(); } catch { /* non-json body */ }
@@ -615,26 +767,14 @@ async function uploadFile(file) {
       throw new Error(detail || ('upload failed: ' + upRes.status));
     }
     const text = (wantDescribe && upData.description) ? upData.url + ' — ' + upData.description : upData.url;
-    const sent = await api('/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channel: current, text, kind: 'message' }),
-    });
-    if (sent.res.status === 401) { showLogin(); return false; }
-    if (!sent.res.ok || !sent.data || !sent.data.ok) {
-      throw new Error('send failed: ' + (sent.data && sent.data.error ? sent.data.error : sent.res.status));
-    }
-    const optimistic = { id: 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), ts: Date.now(), channel: current, text, kind: 'message' };
-    pending.push(optimistic);
-    renderPending(optimistic);
     // the status line goes back to push only once the upload is no
     // longer busy — refreshPushUi skips while uploadBusy is set.
     uploadBusy = false;
     await refreshPushUi();
-    return true;
+    return text;
   } catch (e) {
     setUploadStatus('upload failed: ' + (e && e.message ? e.message : 'unknown error'));
-    return false;
+    return null;
   } finally {
     uploadBusy = false;
   }
@@ -826,15 +966,88 @@ function renderPreview() {
   }
 }
 
-// several staged files go one at a time, in order, one message per
-// file — the same one-message-per-item pattern as a multiline send.
-// uploadFile's uploadBusy guard only blocks a second upload started
-// while one is in flight; these awaits are sequential, so each starts
-// after the last finished. a file that fails stays staged.
-async function sendPendingFiles() {
-  if (!pendingFiles.length || !current) return;
-  for (const entry of [...pendingFiles]) {
-    if (await uploadFile(entry.file)) removePending(entry);
+// an upload in progress gets its own dimmed system row in the log —
+// "uploading img_4829.jpg…" — then "describing…" while the up-service
+// describes it. the row stays, like a command echo: the actual file
+// message arrives below it as its own entry. that way a send with an
+// image shows two entries, the progress and the thing itself, instead
+// of the text going out alone while the image is still describing.
+function renderUploadRow(file) {
+  const row = document.createElement('div');
+  row.className = 'msg sys';
+  const ts = document.createElement('span');
+  ts.className = 'ts';
+  ts.textContent = fmtTime(Date.now());
+  const body = document.createElement('span');
+  body.className = 'body';
+  body.textContent = 'uploading ' + (file.name || 'file') + '…';
+  row.append(ts, body);
+  logEl.appendChild(row);
+  emptyState.hidden = true;
+  logEl.scrollTop = logEl.scrollHeight;
+  return body;
+}
+
+// several staged files go up one at a time, in order. returns the
+// files that uploaded — {entry, text, body} each, in order — so the
+// caller can send their messages before the text. uploadFile's
+// uploadBusy guard only blocks a second upload started while one is
+// in flight; these awaits are sequential, so each starts after the
+// last finished. the composer cleans out the moment send is hit:
+// staged files leave the input area here, and only come back if their
+// upload or send fails — hit send again to retry, or × to drop. (not
+// clearPending: that revokes the preview urls, and a failed file
+// coming back needs its url alive.)
+async function uploadPendingFiles() {
+  if (!pendingFiles.length || !current) return [];
+  const staged = [...pendingFiles];
+  pendingFiles = [];
+  renderPreview();
+  const items = [];
+  for (const entry of staged) {
+    const body = renderUploadRow(entry.file);
+    const text = await uploadFile(entry.file, (phase) => {
+      if (phase === 'describing') body.textContent = 'describing ' + (entry.file.name || 'file') + '…';
+    });
+    if (text) items.push({ entry, text, body });
+    else {
+      body.textContent = 'upload failed: ' + (entry.file.name || 'file');
+      pendingFiles.push(entry);
+    }
+  }
+  renderPreview();
+  return items;
+}
+
+// one /send per uploaded file, in order, with the same optimistic row
+// the text path uses — the daemon echo replaces it by channel + text,
+// as usual. a file that fails to send comes back into the input area,
+// so send can be hit again to retry it; a file that sent has its
+// preview url freed, the preview is already gone.
+async function sendFileTexts(items, channel) {
+  for (let i = 0; i < items.length; i++) {
+    const { entry, text, body } = items[i];
+    const { res, data } = await api('/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel, text, kind: 'message' }),
+    });
+    if (res.status === 401) {
+      showLogin();
+      for (let j = i; j < items.length; j++) pendingFiles.push(items[j].entry);
+      renderPreview();
+      return;
+    }
+    if (!res.ok || !data || !data.ok) {
+      setUploadStatus('send failed: ' + (data && data.error ? data.error : res.status));
+      body.textContent = 'send failed: ' + (entry.file.name || 'file');
+      pendingFiles.push(entry);
+      continue;
+    }
+    if (entry.url) URL.revokeObjectURL(entry.url);
+    const optimistic = { id: 'local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), ts: Date.now(), channel, text, kind: 'message' };
+    pending.push(optimistic);
+    renderPending(optimistic);
   }
   renderPreview();
 }
@@ -962,6 +1175,73 @@ usersToggle.addEventListener('click', () => {
   usersToggle.setAttribute('aria-expanded', String(!collapsed));
 });
 
+// --------------------------------------------------- right-click menu ---
+// right-click a conversation in the left bar: part a channel, close a
+// privmsg, or copy the name. one shared element, built fresh on every
+// open from the row under the cursor — the same part/close functions
+// the slash commands use, so the two can never drift apart. closes on
+// a click anywhere else, on escape, or on a right-click elsewhere.
+
+function closeCtxMenu() {
+  ctxMenu.hidden = true;
+  ctxMenu.innerHTML = '';
+}
+
+function ctxMenuItem(label, onClick) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.addEventListener('click', () => { closeCtxMenu(); onClick(); });
+  return b;
+}
+
+function openCtxMenu(x, y, conv) {
+  const dm = isDm(conv);
+  ctxMenu.innerHTML = '';
+  ctxMenu.appendChild(ctxMenuItem(dm ? 'close conversation' : 'part ' + conv, () => {
+    if (dm) closeConversation(conv); else partChannel(conv);
+  }));
+  ctxMenu.appendChild(ctxMenuItem('copy name', async () => {
+    try {
+      await navigator.clipboard.writeText(conv);
+    } catch {
+      // the clipboard api needs a secure context + permission; the
+      // textarea fallback works everywhere.
+      const ta = document.createElement('textarea');
+      ta.value = conv;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch { /* nothing left to try */ }
+      ta.remove();
+    }
+  }));
+  ctxMenu.hidden = false;
+  // keep it on screen: pull it back inside the viewport when the
+  // cursor is near the right or bottom edge.
+  const w = ctxMenu.offsetWidth, h = ctxMenu.offsetHeight;
+  ctxMenu.style.left = Math.max(0, Math.min(x, window.innerWidth - w - 4)) + 'px';
+  ctxMenu.style.top = Math.max(0, Math.min(y, window.innerHeight - h - 4)) + 'px';
+}
+
+channelList.addEventListener('contextmenu', (e) => {
+  const li = e.target.closest('li');
+  const conv = li && li.dataset.conv;
+  if (!conv) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openCtxMenu(e.clientX, e.clientY, conv);
+});
+
+document.addEventListener('click', (e) => {
+  if (!ctxMenu.hidden && !ctxMenu.contains(e.target)) closeCtxMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeCtxMenu();
+});
+document.addEventListener('contextmenu', (e) => {
+  if (!ctxMenu.hidden && !ctxMenu.contains(e.target)) closeCtxMenu();
+});
+
 joinForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const raw = joinInput.value.trim().replace(/^\/join\s+/, '');
@@ -993,6 +1273,27 @@ logoutBtn.addEventListener('click', async () => {
   await api('/auth', { method: 'DELETE' });
   showLogin();
 });
+
+// settings panel (⚙ in the header): font selector. toggles open/closed,
+// closes on a click elsewhere or escape. the choice applies at once and
+// persists — see applyFont above.
+const settingsBtn = document.getElementById('settingsBtn');
+const settingsPanel = document.getElementById('settingsPanel');
+const fontSelect = document.getElementById('fontSelect');
+if (settingsBtn && settingsPanel) {
+  settingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    settingsPanel.hidden = !settingsPanel.hidden;
+  });
+  document.addEventListener('click', (e) => {
+    if (!settingsPanel.hidden && !settingsPanel.contains(e.target) && e.target !== settingsBtn) settingsPanel.hidden = true;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !settingsPanel.hidden) settingsPanel.hidden = true;
+  });
+}
+if (fontSelect) fontSelect.addEventListener('change', () => applyFont(fontSelect.value));
+applyFont(storedFont());
 
 // a full page reload, for the home-screen web app, which has no
 // browser chrome and therefore no refresh button of its own. a real

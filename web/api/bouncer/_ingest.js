@@ -65,7 +65,14 @@ module.exports = async (req, res) => {
 
   const commands = [];
   for (const [channel, msgs] of byChannel) {
-    commands.push(['SADD', 'bouncer:channels', channel]);
+    // a dm conversation is not a channel the daemon is in: it goes in
+    // the ui list (so an inbound dm from someone new shows up as a
+    // conversation to open), never in the daemon's channel set.
+    if (lib.isDm(channel)) {
+      commands.push(['SADD', lib.UI_CHANNELS_KEY, channel]);
+    } else {
+      commands.push(['SADD', 'bouncer:channels', channel]);
+    }
     commands.push(['RPUSH', lib.channelKey(channel), ...msgs.map((m) => JSON.stringify(m))]);
     commands.push(['LTRIM', lib.channelKey(channel), -lib.MAX_HISTORY, -1]);
   }

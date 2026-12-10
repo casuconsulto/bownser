@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-font="gohu">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -27,9 +27,19 @@
       <span id="statusMeta" class="meta"></span>
       <button id="pushBtn" class="ghost" type="button" hidden>enable notifications</button>
       <button id="logoutBtn" class="ghost" type="button" hidden>log out</button>
+      <button id="settingsBtn" class="ghost" type="button" title="settings" aria-label="settings">⚙</button>
       <button id="refreshBtn" class="refresh" type="button" title="refresh" aria-label="refresh page">↻</button>
     </div>
   </header>
+
+  <div id="settingsPanel" class="settings" hidden>
+    <label for="fontSelect">font</label>
+    <select id="fontSelect">
+      <option value="gohu">GohuFont</option>
+      <option value="system">System mono</option>
+    </select>
+    <p class="note">gohu is self-hosted here — no external font loads. more fonts can be added as options.</p>
+  </div>
 
   <section id="loginView" class="login" hidden>
     <form id="loginForm">
@@ -44,7 +54,7 @@
 
   <main id="appView" class="app" hidden>
     <aside class="channels">
-      <div class="chan-head">channels</div>
+      <div class="chan-head">conversations</div>
       <ul id="channelList" class="chan-list"></ul>
       <form id="joinForm" class="join">
         <input id="joinInput" type="text" placeholder="/join #channel" autocomplete="off" spellcheck="false">
@@ -53,14 +63,26 @@
     </aside>
 
     <section class="chat" id="chatPanel">
-      <div id="log" class="log" aria-live="polite"></div>
-      <div id="emptyState" class="empty">no messages yet — the daemon posts here as they arrive.</div>
+      <div class="chat-main">
+        <div class="log-wrap">
+          <div id="log" class="log" aria-live="polite"></div>
+          <div id="emptyState" class="empty">no messages yet — the daemon posts here as they arrive.</div>
+        </div>
+        <aside class="users" id="usersPanel">
+          <div class="users-head">
+            <button id="usersToggle" class="users-toggle" type="button" aria-expanded="true">users <span id="userCount"></span></button>
+            <span id="userMeta" class="meta"></span>
+          </div>
+          <ul id="userList" class="user-list"></ul>
+          <p id="userEmpty" class="user-empty">no user list yet — waiting for the daemon.</p>
+        </aside>
+      </div>
       <form id="composer" class="composer">
         <span id="chanLabel" class="chan-label">#—</span>
         <div id="attachPreview" class="attach-preview" hidden></div>
         <div class="composer-row">
           <div class="input-wrap">
-            <textarea id="msgInput" rows="1" placeholder="message…  /me does a thing · /join #chan" autocomplete="off" maxlength="10000"></textarea>
+            <textarea id="msgInput" rows="1" placeholder="message…  /msg nick hi · /me does a thing · /join #chan" autocomplete="off" maxlength="10000"></textarea>
             <button id="attachBtn" class="attach" type="button" aria-label="attach image, audio, video, text or json" title="attach image, audio, video, text or json">📎</button>
             <input id="fileInput" type="file" accept="image/*,audio/*,video/*,.txt,.json" multiple hidden>
           </div>
@@ -69,16 +91,9 @@
       </form>
       <p id="pushStatus" class="foot push-status" hidden></p>
     </section>
-
-    <aside class="users" id="usersPanel">
-      <div class="users-head">
-        <button id="usersToggle" class="users-toggle" type="button" aria-expanded="true">users <span id="userCount"></span></button>
-        <span id="userMeta" class="meta"></span>
-      </div>
-      <ul id="userList" class="user-list"></ul>
-      <p id="userEmpty" class="user-empty">no user list yet — waiting for the daemon.</p>
-    </aside>
   </main>
+
+  <div id="ctxMenu" class="ctx-menu" hidden></div>
 
 </div>
 <script src="/hardchats/app.js"></script>

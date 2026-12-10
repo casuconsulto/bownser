@@ -17,6 +17,7 @@ from .channel_state import ChannelState
 from .config import BouncerConfig
 from .http_client import BouncerApiClient
 from .irc import IrcClient, IrcEvent
+from .now_playing import fetch_now_playing, format_np, parse_np_command
 from .send_queue import OutboundMessage, SendQueue
 
 logger = logging.getLogger("bouncer.daemon")
@@ -137,7 +138,18 @@ class BouncerDaemon:
                 (event_dict.get("text") or "").strip(),
             )
 
-        # 2. Role prefix, frozen at receipt: a message from an op
+        # 2. Direct messages have no channel: the conversation IS the
+        # sender. Without this the api drops the event (normalizeEvent
+        # needs a channel), so an inbound dm never reached the ui at
+        # all. Only privmsg/action are tagged — a notice dm (nickserv
+        # and friends) stays channel-less and dropped, as before, or
+        # every service notice would open a conversation.
+        if event_dict.get("type") in ("privmsg", "action") and not event_dict.get("channel"):
+            sender = event_dict.get("nick") or ""
+            if sender:
+                event_dict["channel"] = sender
+
+        # 3. Role prefix, frozen at receipt: a message from an op
         # shows @nick the way a normal irc client shows it, even if
         # the nick is deopped later — the stored row keeps the role
         # its author had when it arrived. Only chat lines carry one;
@@ -147,16 +159,16 @@ class BouncerDaemon:
                 event_dict.get("channel") or "", event_dict.get("nick") or ""
             )
 
-        # 3. Non-blocking disk NDJSON append (the enriched event,
+        # 4. Non-blocking disk NDJSON append (the enriched event,
         # prefix included, so the cold log matches what the ui shows).
         await self.ndjson_logger.log_event(event_dict)
 
-        # 4. NAMES replies are state only, never log lines: a 353
+        # 5. NAMES replies are state only, never log lines: a 353
         # carries the whole user list, not a message anyone wrote.
         if event_dict.get("type") in ("names", "names_end"):
             return
 
-        # 5. Route through burst detector & ANSI art reducer before API ingestion
+        # 6. Route through burst detector & ANSI art reducer before API ingestion
         await self.burst_manager.ingest_event(event_dict)
 
     async def _handle_outbound_echo(self, msg: OutboundMessage, line: str):
@@ -274,6 +286,34 @@ class BouncerDaemon:
             # so no membership change is ever silently dropped.
             self._users_dirty = False
 
+    async def _handle_np_command(self, mid: str, channel: str, text: str):
+        """Run a consumed /np command: fetch now-playing and send the line.
+
+        The command message itself is acked so it leaves the outbox; the
+        result line goes out as a fresh message (id "" so the queue never
+        acks a phantom id). Nothing playing, or an unreachable endpoint,
+        means silence — no message, no error.
+        """
+        try:
+            with_link = parse_np_command(text)
+            data = await fetch_now_playing()
+            line = format_np(data, bool(with_link))
+            if line:
+                self.send_queue.enqueue(
+                    OutboundMessage(id="", channel=channel, text=line, kind="privmsg")
+                )
+                logger.info("np: sent now-playing line to %s", channel)
+            else:
+                logger.info("np: nothing playing, staying silent")
+        except Exception as exc:
+            logger.warning("np: command failed: %s", exc)
+        finally:
+            try:
+                await self.api_client.ack([mid])
+            except Exception as exc:
+                logger.warning("np: ack failed for %s: %s", mid, exc)
+            self._in_flight_ids.discard(mid)
+
     async def _outbox_poll_loop(self):
         """
         Poll GET /outbox on a timer with adaptive idle backoff.
@@ -298,6 +338,21 @@ class BouncerDaemon:
                     for item in items:
                         mid = str(item.get("id", ""))
                         if not mid or mid in self._in_flight_ids:
+                            continue
+
+                        # slash commands are consumed here, never sent as chat
+                        text = str(item.get("text") or "")
+                        kind = str(item.get("kind") or "privmsg")
+                        # the ui sends kind "message" for normal chat lines
+                        # (and "privmsg" is accepted too); anything else
+                        # (action/join/part/raw) is never a slash command.
+                        if kind in ("privmsg", "message") and parse_np_command(text) is not None:
+                            self._in_flight_ids.add(mid)
+                            asyncio.create_task(
+                                self._handle_np_command(
+                                    mid, str(item.get("channel", "")), text
+                                )
+                            )
                             continue
 
                         self._in_flight_ids.add(mid)

@@ -226,6 +226,22 @@ function normalizeChannel(input) {
   return chan;
 }
 
+// a conversation is a channel (#chan) or a privmsg partner (a bare
+// nick). channels keep their #/& prefix, nicks stay bare — a nick is
+// never #-prefixed into a channel, or a dm to sq would land in #sq.
+// callers that only take channels keep using normalizeChannel.
+function normalizeConversation(input) {
+  if (typeof input !== 'string') return null;
+  const s = input.trim();
+  if (!s) return null;
+  if (s.startsWith('#') || s.startsWith('&')) return normalizeChannel(s);
+  return validNick(s) ? s : null;
+}
+
+function isDm(conv) {
+  return typeof conv === 'string' && conv.length > 0 && !conv.startsWith('#') && !conv.startsWith('&');
+}
+
 function channelKey(chan) {
   return `bouncer:msgs:${chan.toLowerCase()}`;
 }
@@ -306,9 +322,25 @@ function normalizeTs(ts) {
 const SYSTEM_TYPES = new Set(['join', 'part', 'quit', 'nick', 'mode', 'kick', 'system']);
 function normalizeEvent(ev) {
   if (!ev || typeof ev !== 'object') return null;
-  const channel = normalizeChannel(ev.channel);
+  // a channel stays a channel; a bare nick is a privmsg conversation,
+  // never a channel (the daemon's echo of a dm already carries the
+  // bare nick as its channel); an inbound dm arrives with no channel
+  // at all, and the conversation is the sender. anything else with no
+  // usable channel — a notice from nickserv, a stray system event —
+  // is still dropped, as before.
+  const type0 = ev.type;
+  const rawChan = typeof ev.channel === 'string' ? ev.channel.trim() : '';
+  const nick0 = typeof ev.nick === 'string' && ev.nick ? ev.nick.slice(0, 32) : '';
+  let channel = null;
+  if (rawChan.startsWith('#') || rawChan.startsWith('&')) {
+    channel = normalizeChannel(rawChan);
+  } else if (rawChan && validNick(rawChan) && (type0 === 'privmsg' || type0 === 'action' || type0 === 'notice')) {
+    channel = rawChan;
+  } else if (!rawChan && (type0 === 'privmsg' || type0 === 'action') && validNick(nick0)) {
+    channel = nick0;
+  }
   if (!channel) return null;
-  const nick = typeof ev.nick === 'string' && ev.nick ? ev.nick.slice(0, 32) : 'unknown';
+  const nick = nick0 || 'unknown';
   const type = ['message', 'action', 'join', 'part', 'quit', 'nick', 'mode', 'kick', 'notice', 'system'].includes(ev.type) ? ev.type : 'message';
   const direction = ev.direction === 'out' ? 'out' : 'in';
   const ts = normalizeTs(ev.ts);
@@ -363,5 +395,5 @@ module.exports = {
   timingSafeEqual, parseCookies, signSession, verifySession,
   sessionCookie, clearSessionCookie, isHttps,
   authedUi, authedDaemon, requireUi, requireDaemon, passcodeMatches,
-  normalizeChannel, channelKey, usersKey, validNick, cleanText, newId, normalizeEvent, normalizeUsers, normalizeTs, statusOf,
+  normalizeChannel, normalizeConversation, isDm, channelKey, usersKey, validNick, cleanText, newId, normalizeEvent, normalizeUsers, normalizeTs, statusOf,
 };

@@ -30,7 +30,7 @@ module.exports = async (req, res) => {
   const q = lib.queryOf(req);
   const limitRaw = parseInt(q.limit, 10);
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 200) : 100;
-  const channel = q.channel ? lib.normalizeChannel(q.channel) : null;
+  const channel = q.channel ? lib.normalizeConversation(q.channel) : null;
   if (q.channel && !channel) return lib.sendError(res, 400, 'invalid channel');
 
   if (q.users === '1' || q.users === 'true') {
@@ -55,7 +55,7 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const [channels, statusRaw] = await lib.kvPipeline([
+    let [channels, statusRaw] = await lib.kvPipeline([
       // the ui list, not the daemon's full set: only #tcpdirect plus
       // channels oz explicitly joined in the ui. empty set (first run)
       // falls back to just the default, it doesn't leak the daemon's
@@ -63,9 +63,20 @@ module.exports = async (req, res) => {
       ['SMEMBERS', lib.UI_CHANNELS_KEY],
       ['GET', 'bouncer:status'],
     ]);
+    // the fallback used to be a lie: an empty set rendered #tcpdirect
+    // without storing it, so the first explicit join (#the, dec 9)
+    // made the set {#the} and #tcpdirect vanished from the list until
+    // it was rejoined. seed the default into the set when it's empty,
+    // so the list on screen is always what's actually stored. (a set
+    // that is empty because every channel was parted re-seeds the
+    // default too — the same thing the old fallback rendered.)
+    if (!channels || !channels.length) {
+      try { await lib.kv('SADD', lib.UI_CHANNELS_KEY, lib.DEFAULT_CHANNEL); } catch { /* read stays honest */ }
+      channels = [lib.DEFAULT_CHANNEL];
+    }
     const status = lib.statusOf(statusRaw);
     const uiChannels = (channels || []).sort();
-    const out = { ok: true, channels: uiChannels.length ? uiChannels : [lib.DEFAULT_CHANNEL], status, messages: [] };
+    const out = { ok: true, channels: uiChannels, status, messages: [] };
     if (!channel) return lib.sendJson(res, 200, out);
 
     const raw = await lib.kv('LRANGE', lib.channelKey(channel), -limit, -1);

@@ -19,7 +19,7 @@
 
 const lib = require('./_lib');
 
-const KINDS = new Set(['message', 'action', 'join', 'part']);
+const KINDS = new Set(['message', 'action', 'join', 'part', 'close']);
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -35,11 +35,28 @@ module.exports = async (req, res) => {
   } catch (e) {
     return lib.sendError(res, e.status || 400, 'invalid json');
   }
-  const channel = lib.normalizeChannel(body.channel);
+  // channel here is a conversation: #chan or a bare nick for a dm.
+  const channel = lib.normalizeConversation(body.channel);
   if (!channel) return lib.sendError(res, 400, 'invalid channel');
 
   let kind = typeof body.kind === 'string' && KINDS.has(body.kind) ? body.kind : 'message';
   let text = typeof body.text === 'string' ? body.text : '';
+
+  // closing a privmsg conversation: no irc traffic at all (you can't
+  // part a query), just drop it from the ui list. no outbox item is
+  // queued. a channel is closed with part, never with close.
+  if (kind === 'close') {
+    if (!lib.isDm(channel)) return lib.sendError(res, 400, 'close is for privmsg conversations; use part for channels');
+    try {
+      await lib.kv('SREM', lib.UI_CHANNELS_KEY, channel);
+    } catch (e) {
+      return lib.sendError(res, e.status || 502, 'kv unavailable');
+    }
+    return lib.sendJson(res, 200, { ok: true, closed: channel });
+  }
+  if ((kind === 'join' || kind === 'part') && lib.isDm(channel)) {
+    return lib.sendError(res, 400, 'join/part are for channels, not privmsg conversations');
+  }
 
   let lines;
   if (kind === 'join' || kind === 'part') {
@@ -69,11 +86,18 @@ module.exports = async (req, res) => {
   const items = lines.map((line, i) => ({ id: lib.newId(), ts: now + i, channel, text: line, kind }));
   try {
     await lib.kvPipeline(items.map((item) => ['RPUSH', 'bouncer:outbox', JSON.stringify(item)]));
-    await lib.kv('SADD', 'bouncer:channels', channel);
+    // bouncer:channels is the daemon's channel set — a nick is not a
+    // channel and never lands there.
+    if (!lib.isDm(channel)) await lib.kv('SADD', 'bouncer:channels', channel);
     // the ui list only changes on an explicit join / part from the ui.
     // sending a message to a channel does not add it to the list.
+    // a dm is the exception: sending one opens the conversation, and
+    // it stays listed until it is closed.
     if (kind === 'join') await lib.kv('SADD', lib.UI_CHANNELS_KEY, channel);
     if (kind === 'part') await lib.kv('SREM', lib.UI_CHANNELS_KEY, channel);
+    if (lib.isDm(channel) && (kind === 'message' || kind === 'action')) {
+      await lib.kv('SADD', lib.UI_CHANNELS_KEY, channel);
+    }
   } catch (e) {
     return lib.sendError(res, e.status || 502, 'kv unavailable');
   }

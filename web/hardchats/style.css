@@ -1,5 +1,24 @@
 /* bouncer — direction 04: true black, phosphor green + p4 amber, neon trio.
-   system stacks only, no google fonts, no external assets. */
+   no google fonts, no external assets: the only webfont is gohu,
+   self-hosted in ./fonts/ (wtfpl). */
+
+/* gohufont 14px, vector square build — the bitmap drawn as square
+   outlines, so it scales; 14px is the design size, so whole multiples
+   of it stay pixel-crisp. regular + bold, matched pair. */
+@font-face {
+  font-family: "GohuFont";
+  src: url("./fonts/gohufont-regular-14px-square.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "GohuFont";
+  src: url("./fonts/gohufont-bold-14px-square.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   --bg: #050505;
@@ -17,6 +36,15 @@
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
+/* font choice, set on <html> by the settings panel (app.js) and stored
+   in localStorage. gohu is the default; system keeps the plain stacks
+   above. adding a font later is one @font-face + one rule here + one
+   <option> in the panel. */
+:root[data-font="gohu"] {
+  --mono: "GohuFont", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "GohuFont", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
@@ -30,7 +58,13 @@ body {
   background: repeating-linear-gradient(0deg, rgba(255,255,255,.025) 0 1px, transparent 1px 3px);
   opacity: .5;
 }
-.wrap { max-width: 1100px; margin: 0 auto; padding: 18px 16px 28px; position: relative; z-index: 1; }
+/* the app fills the viewport: header on top, chat taking the rest, so
+   the log stretches to the bottom instead of ending at 60vh and
+   leaving a dead gap above the composer. height (not just min-height)
+   must be definite: with min-height alone the whole chain stays
+   content-sized, flex:1 and the 1fr row resolve against content, and
+   a long log / 43-user list pushes the composer below the fold. */
+.wrap { max-width: 1100px; margin: 0 auto; padding: 18px 16px 28px; position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 
 .top {
   display: flex; align-items: baseline; justify-content: space-between;
@@ -86,8 +120,15 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .hint { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .error { color: var(--red); font-size: 13px; }
 
-/* app layout */
-.app { display: grid; grid-template-columns: 210px 1fr 200px; gap: 14px; min-height: 60vh; }
+/* app layout: two columns — conversations on the left, chat on the
+   right. the user list used to be a third column, and its height
+   stretched the whole grid, leaving dead space under the composer.
+   it now lives inside the chat pane, on the right of the log. */
+/* the row is clamped to the app's height (the viewport remainder), so
+   nothing in the app can push past the viewport: the log and the user
+   list scroll inside it instead. without this the auto row sized to
+   content and the scroll rules never engaged. */
+.app { display: grid; grid-template-columns: 210px 1fr; grid-template-rows: minmax(0, 1fr); gap: 14px; flex: 1; min-height: 0; }
 .channels {
   border: 1px solid var(--line); border-radius: 6px; background: var(--pane);
   display: flex; flex-direction: column; overflow: hidden; min-height: 300px;
@@ -105,7 +146,50 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 }
 .chan-list li button:hover { background: var(--pane2); }
 .chan-list li.active button { background: var(--pane2); color: var(--green); border-left: 2px solid var(--green); }
+/* a privmsg conversation is a bare nick, not a channel: cyan, not
+   green, so the two never read the same at a glance. */
+.chan-list li.dm button { color: var(--cyan); }
+.chan-list li.dm.active button { color: var(--cyan); border-left-color: var(--cyan); }
 .chan-list .none { color: var(--muted); font-size: 13px; padding: 8px 12px; }
+
+/* right-click menu on the conversation list. fixed, so cursor coords
+   place it directly; built fresh on every open, so a stale action
+   can never outlive the row it came from. */
+.ctx-menu {
+  position: fixed; z-index: 60; min-width: 150px;
+  background: var(--pane2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 0;
+}
+.ctx-menu[hidden] { display: none; }
+.ctx-menu button {
+  display: block; width: 100%; text-align: left; background: none;
+  color: var(--text); border: 0; border-radius: 0; padding: 8px 12px;
+  font-family: var(--mono); font-size: 13px; font-weight: 400; cursor: pointer;
+}
+.ctx-menu button:hover { background: var(--pane); color: var(--green); }
+
+/* settings panel: small popover under the header, right-aligned, same
+   pane + border as the context menu. toggled by the ⚙ button. */
+.settings {
+  position: absolute; top: 64px; right: 16px; z-index: 60;
+  min-width: 230px; max-width: calc(100vw - 32px);
+  background: var(--pane2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 10px 12px;
+}
+.settings[hidden] { display: none; }
+.settings label {
+  display: block; font-family: var(--mono); font-size: 12px;
+  color: var(--muted); margin-bottom: 6px;
+}
+.settings select {
+  width: 100%; background: var(--pane); color: var(--text);
+  border: 1px solid var(--line); border-radius: 4px;
+  padding: 6px 8px; font-family: var(--mono); font-size: 13px;
+}
+.settings .note {
+  font-family: var(--mono); font-size: 11px; line-height: 1.5;
+  color: var(--muted); margin: 8px 0 0;
+}
 .join { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
 .join input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; }
 .join button { padding: 8px 11px; }
@@ -114,8 +198,16 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
   border: 1px solid var(--line); border-radius: 6px; background: var(--pane);
   display: flex; flex-direction: column; min-height: 300px; overflow: hidden;
 }
+/* the log and the user list share one row inside the chat pane: the
+   log takes the space, the list takes a fixed 200px on the right.
+   the list scrolls on its own, so a long membership never stretches
+   the pane — that was the old third column's whole problem. */
+.chat-main { display: flex; flex: 1; min-height: 0; }
+.log-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .log {
-  flex: 1; overflow-y: auto; padding: 10px 12px; min-height: 280px; max-height: 62vh;
+  /* was max-height: 62vh — on a tall window the log stopped growing
+     while the pane kept going, leaving a dead gap above the composer. */
+  flex: 1; overflow-y: auto; padding: 10px 12px; min-height: 280px; max-height: 100vh;
   font-family: var(--mono); font-size: 13.5px; line-height: 1.55;
 }
 .msg { padding: 1px 0; overflow-wrap: anywhere; cursor: pointer; }
@@ -135,6 +227,10 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .msg.out.pending .body::after { content: " …"; color: var(--muted); }
 .msg.sys { color: var(--muted); font-style: italic; }
 .msg.sys .body { color: var(--muted); }
+/* a slash-command echo (» /np): a system line, not a chat message.
+   same muted italic treatment as the other system lines — the » is
+   the marker, no second visual language. */
+.msg.cmd .body { color: var(--muted); }
 .empty { color: var(--muted); font-size: 13px; padding: 0 12px 8px; }
 /* composer: channel on its own line, then one row — the input takes
    everything except a thumb-sized send button. the paperclip lives
@@ -186,11 +282,17 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .foot { color: var(--muted); font-size: 11.5px; padding: 0 12px 10px; margin: 0; }
 
 /* users — the live membership list, replaced wholesale from /users
-   on every poll. ops first, then halfops, voiced, plain. */
+   on every poll. ops first, then halfops, voiced, plain. embedded in
+   the chat pane, right of the log: a flex child with a left border,
+   not a panel of its own. */
 .users {
-  border: 1px solid var(--line); border-radius: 6px; background: var(--pane);
-  display: flex; flex-direction: column; overflow: hidden; min-height: 300px;
+  width: 200px; flex: 0 0 auto; background: var(--pane);
+  border-left: 1px solid var(--line);
+  display: flex; flex-direction: column; overflow: hidden; min-height: 0;
 }
+/* a privmsg has no membership list — the panel hides entirely, and
+   the log takes the whole pane. */
+.chat.no-users .users { display: none; }
 .users-head {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
   padding: 10px 12px; border-bottom: 1px solid var(--line);
@@ -211,12 +313,24 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .user-list .tier-owner .uprefix, .user-list .tier-admin .uprefix { color: var(--amber); }
 .user-list li.self .uname { color: var(--amber); font-weight: 700; }
 .user-empty { color: var(--muted); font-size: 12px; padding: 0 12px 10px; margin: 0; }
-.users.collapsed .user-list, .users.collapsed .user-empty { display: none; }
-.users.collapsed { min-height: 0; }
+/* collapsed, the panel shrinks to a 30px strip and the toggle turns
+   vertical — the button stays where it always was, so collapsing
+   never strands the way back open. the log takes the freed space. */
+.users.collapsed { width: 30px; }
+.users.collapsed .user-list, .users.collapsed .user-empty, .users.collapsed #userMeta { display: none; }
+.users.collapsed .users-head { flex-direction: column; align-items: center; padding: 10px 0; }
+.users.collapsed .users-toggle { writing-mode: vertical-rl; }
 
 @media (max-width: 700px) {
-  .app { grid-template-columns: 1fr; }
-  .users { min-height: 0; }
+  /* stacked layout: no clamped row, no definite height — the page
+     scrolls like before, the panels stack instead of fitting. */
+  .wrap { height: auto; }
+  .app { grid-template-columns: 1fr; grid-template-rows: none; }
+  .chat-main { flex-direction: column; }
+  .users { width: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .users.collapsed { width: auto; }
+  .users.collapsed .users-head { flex-direction: row; padding: 10px 12px; }
+  .users.collapsed .users-toggle { writing-mode: horizontal-tb; }
   .channels { min-height: 0; }
   .chan-list { display: flex; overflow-x: auto; padding: 4px; }
   .chan-list li { flex: 0 0 auto; }
