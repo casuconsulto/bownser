@@ -188,6 +188,29 @@ secondary dedup on (channel, ms-rounded ts, nick, type, +text for
 non-system types), since KV ids/text don't always match the NDJSON
 original (system-event text is synthesized in KV).
 
+## KV stale-key prune
+
+KV is the hot window only (500 messages/conversation); the archive
+above is the safety net for old convo, so a conversation nobody has
+in the ui and that has gone quiet can leave KV without losing
+history. Policy (dec 11, 2026): a conversation is a prune candidate
+iff it is **not** in `bouncer:ui-channels` (DMs land there too, so
+they are protected the same way; `#tcpdirect` unconditionally) **and**
+its newest stored message is older than 30 days, or its list is
+empty. The decision + deletion live hub-side in
+`POST /api/bouncer/prune` (daemon bearer only, `dry_run` defaults
+true, live deletes `bouncer:msgs:<chan>` + `bouncer:users:<chan>`,
+oldest first, cap 50/run).
+
+This box just calls it weekly: `tools/prune_kv.py` (token from the
+daemon `.env`, never logged) under `bouncer-prune.timer`
+(`deploy/bouncer-prune.{service,timer}`, Mondays ~04:30 UTC +
+jitter, results in `journalctl -u bouncer-prune`). It runs
+**dry-run only** until oz flips it after reading the candidate
+logs: add `--live` to the installed unit ExecStart
+(`/etc/systemd/system/bouncer-prune.service`, source in `deploy/`),
+`systemctl daemon-reload`, done. Tests: `tests/test_prune_kv.py`.
+
 ## License
 
 This project is licensed under the **WTFPL** (Do What The Fuck You Want To Public License) - see the [LICENSE](LICENSE) file for details.
