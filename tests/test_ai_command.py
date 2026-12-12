@@ -558,7 +558,7 @@ class TestDaemonAiHandler(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             events,
             [
-                ("enqueue", "#test_chan", "ai task: hi there -- tacitus"),
+                ("enqueue", "#test_chan", "ai task: hi there"),
                 ("sleep", 2.0),
                 ("enqueue", "#test_chan", "the answer -- tacitus"),
             ],
@@ -582,7 +582,7 @@ class TestDaemonAiHandler(unittest.IsolatedAsyncioTestCase):
         self.daemon.api_client.ack.assert_awaited_once_with(["m3"])
         sleep.assert_awaited_once_with(2.0)
         texts = self.enqueued_texts()
-        self.assertEqual(texts[0], "ai task: hi -- tacitus")
+        self.assertEqual(texts[0], "ai task: hi")
         self.assertIn("couldn't submit that task", texts[1])
         self.assertIn("HTTP 401", texts[1])
         self.assertTrue(texts[1].endswith(" -- tacitus"))
@@ -596,7 +596,7 @@ class TestDaemonAiHandler(unittest.IsolatedAsyncioTestCase):
             await self.drain_ai_tasks()
         self.daemon.api_client.ack.assert_awaited_once_with(["m4"])
         texts = self.enqueued_texts()
-        self.assertEqual(texts[0], "ai task: hi -- tacitus")
+        self.assertEqual(texts[0], "ai task: hi")
         self.assertIn("couldn't submit that task", texts[1])
         self.assertIn("boom", texts[1])
 
@@ -612,9 +612,10 @@ class TestDaemonAiHandler(unittest.IsolatedAsyncioTestCase):
             await self.daemon._handle_ai_command("m5", "#test_chan", "/ai long one")
             await self.drain_ai_tasks()
         texts = self.enqueued_texts()
-        self.assertEqual(texts[0], "ai task: long one -- tacitus")
+        self.assertEqual(texts[0], "ai task: long one")
+        self.assertFalse(texts[0].endswith(" -- tacitus"))
         self.assertGreater(len(texts), 3)
-        for line in texts:
+        for line in texts[1:]:
             self.assertLessEqual(len(line), MAX_ANSWER_LINE)
             self.assertTrue(line.endswith(" -- tacitus"))
             self.assertNotIn("-- tacitus -- tacitus", line)

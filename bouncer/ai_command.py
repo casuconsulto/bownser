@@ -14,7 +14,8 @@ it and submits the continuation. The daemon stays dumb: it declares
 keys off ``chain_state`` (working / waiting-on-needs keep polling and
 post nothing; done posts the answer; failed posts the error), and
 posts the settled result to the originating channel itself:
-first ``ai task: <prompt> -- tacitus``, a 2s pause, then the answer
+first ``ai task: <prompt>`` (no tag -- it is oz's own query, not
+tacitus output; oz, dec 11 2026), a 2s pause, then the answer
 split into IRC-sized lines, each ending `` -- tacitus`` (oz's rule for
 anything tacitus sends; the daemon sends raw IRC, so it appends the
 tag here and strips a trailing one from the answer to avoid doubling).
@@ -75,7 +76,7 @@ BIDIPOQO_CHAIN_TURN_CAP = 3
 # server-side cap on POST /submit-machine text
 MAX_SUBMIT_TEXT = 20000
 
-# the "ai task:" echo line (plus the " -- tacitus" tag) must fit one
+# the "ai task:" echo line (no tag -- oz's own query) must fit one
 # IRC line; keep the prompt part well under the answer-line cap.
 MAX_ECHO_PROMPT = 400
 
@@ -125,9 +126,10 @@ def parse_ai_command(text: str) -> Optional[str]:
 def echo_line(prompt: str) -> str:
     """The "ai task: <prompt>" line the daemon posts when the task returns.
 
-    Single-line (whitespace collapsed) and truncated so the whole line,
-    tag included, fits one IRC line. The tag itself is appended by
-    tagged_line at post time, not here.
+    Single-line (whitespace collapsed) and truncated so the whole line
+    fits one IRC line. No " -- tacitus" tag: the echo is oz's own
+    query, not tacitus output (oz, dec 11 2026); only answer/failure
+    lines are tagged.
     """
     flat = " ".join(prompt.split())
     if len(flat) > MAX_ECHO_PROMPT:

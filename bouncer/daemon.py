@@ -415,16 +415,18 @@ class BouncerDaemon:
     async def _post_ai_result(self, channel: str, prompt: str, answer: str):
         """Post "ai task: <prompt>", pause 2s, then the answer lines.
 
-        Every line ends " -- tacitus" (tagged_line/split_answer_lines
-        append it without doubling). Fresh messages (id "" so the
-        queue never acks a phantom id), like /np.
+        The echo line carries no " -- tacitus" tag: it is oz's own
+        query, not tacitus output (oz, dec 11 2026). Answer/failure
+        lines keep the tag (tagged_line/split_answer_lines append it
+        without doubling). Fresh messages (id "" so the queue never
+        acks a phantom id), like /np.
         """
         try:
             self.send_queue.enqueue(
                 OutboundMessage(
                     id="",
                     channel=channel,
-                    text=tagged_line(echo_line(prompt)),
+                    text=echo_line(prompt),
                     kind="privmsg",
                 )
             )
