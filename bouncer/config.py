@@ -78,8 +78,9 @@ class BouncerConfig:
     # API Sync settings
     bouncer_api_base: str = "https://casuconsulto.click/api/bouncer"
     bouncer_api_token: str = ""
-    # bidipoqo machine submit for the /ai command (see ai_command.py);
-    # token unset = /ai consumed + logged, nothing submitted.
+    # bidipoqo machine bearer for the /ai command: submit + status
+    # polling (see ai_command.py); token unset = submit fails and
+    # the daemon posts the failure in channel.
     bidipoqo_api_base: str = (
         "https://api.casuconsulto.click/bidipoqo/api/bidipoqo"
     )

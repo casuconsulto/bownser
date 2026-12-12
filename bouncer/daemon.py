@@ -11,7 +11,14 @@ import random
 import time
 from typing import Any, Dict, List, Optional, Set
 
-from .ai_command import parse_ai_command, submit_ai_task
+from .ai_command import (
+    echo_line,
+    parse_ai_command,
+    poll_ai_answer,
+    split_answer_lines,
+    submit_ai_task,
+    tagged_line,
+)
 from .archiver import DriveArchiver, NdjsonLogger
 from .burst import BurstManager
 from .channel_state import ChannelState
@@ -27,6 +34,10 @@ logger = logging.getLogger("bouncer.daemon")
 # timestamp is fresher than 60s, stale to 5 minutes, offline after that.
 # 30s leaves margin on a slow post without spamming the api.
 HEARTBEAT_INTERVAL_SEC = 30
+
+# pause between the "ai task: ..." echo line and the answer lines, so
+# the echo lands (and reads) before the result follows it.
+AI_POST_GAP_SEC = 2.0
 
 
 class BouncerDaemon:
@@ -102,6 +113,11 @@ class BouncerDaemon:
 
         # Background tasks
         self._tasks: List[asyncio.Task] = []
+
+        # /ai poll-and-post tasks (one per submitted job, up to the
+        # ~10min poll timeout). Tracked so shutdown cancels them and
+        # tests can await them; each removes itself when done.
+        self._ai_tasks: Set[asyncio.Task] = set()
 
     async def _append_to_ingest_buffer(self, events: List[Dict[str, Any]]):
         """Append evaluated events to inbound buffer under lock."""
@@ -316,15 +332,21 @@ class BouncerDaemon:
             self._in_flight_ids.discard(mid)
 
     async def _handle_ai_command(self, mid: str, channel: str, text: str):
-        """Run a consumed /ai command: submit it to bidipoqo, ack, done.
+        """Run a consumed /ai command: submit, ack, poll+post separately.
 
-        The prompt never reaches IRC. The tacitus worker reports back in
-        the originating channel itself ("ai task: ..." echo, pause, then
-        result -- see ai_command.build_ai_payload). A bare /ai (empty
-        prompt) is consumed silently and logged. A failed submit is
-        log-only too: no daemon-sent failure line, silence in channel.
-        The outbox item is acked in all cases so it leaves the queue.
+        The prompt never reaches IRC as chat. The worker only answers
+        (details.answer/summary -- see ai_command); the daemon polls
+        the job status and posts the echo line, a 2s pause, then the
+        answer to the originating channel itself. That polling runs as
+        its own task: the outbox item is acked (and dropped from
+        in-flight) right after submit, not held for the ~10min poll.
+        A failed submit is reported in channel the same way (echo,
+        pause, failure line) instead of silence. A bare /ai (empty
+        prompt) is still consumed silently and logged.
         """
+        prompt = ""
+        job_id = None
+        submit_error = None
         try:
             prompt = parse_ai_command(text) or ""
             if not prompt:
@@ -332,7 +354,7 @@ class BouncerDaemon:
             elif not channel:
                 logger.warning("ai: /ai with no channel, not submitting")
             else:
-                job_id, error = await submit_ai_task(
+                job_id, submit_error = await submit_ai_task(
                     self.config.bidipoqo_api_base,
                     self.config.bidipoqo_submit_token,
                     channel,
@@ -346,18 +368,81 @@ class BouncerDaemon:
                     )
                 else:
                     logger.warning(
-                        "ai: submit failed for %s (silence in channel): %s",
-                        channel,
-                        error,
+                        "ai: submit failed for %s: %s", channel, submit_error
                     )
         except Exception as exc:
             logger.warning("ai: command failed: %s", exc)
+            if prompt and channel and not job_id and submit_error is None:
+                submit_error = f"couldn't submit that task: {exc}"
         finally:
             try:
                 await self.api_client.ack([mid])
             except Exception as exc:
                 logger.warning("ai: ack failed for %s: %s", mid, exc)
             self._in_flight_ids.discard(mid)
+        # ack is done; reporting happens in a separate task so a long
+        # poll never holds the outbox item.
+        if prompt and channel and job_id:
+            self._spawn_ai_task(self._poll_and_post_ai(channel, prompt, job_id))
+        elif prompt and channel and submit_error:
+            failure = submit_error
+            if not failure.lower().startswith("couldn't"):
+                failure = f"couldn't submit that task ({failure})"
+            self._spawn_ai_task(self._post_ai_result(channel, prompt, failure))
+
+    def _spawn_ai_task(self, coro):
+        """Track an /ai poll/post task; it removes itself when done."""
+        task = asyncio.create_task(coro)
+        self._ai_tasks.add(task)
+        task.add_done_callback(self._ai_tasks.discard)
+        return task
+
+    async def _poll_and_post_ai(self, channel: str, prompt: str, job_id: str):
+        """Poll a submitted /ai job, then post echo + answer/failure."""
+        try:
+            answer = await poll_ai_answer(
+                self.config.bidipoqo_api_base,
+                self.config.bidipoqo_submit_token,
+                job_id,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("ai: polling job %s failed: %s", job_id, exc)
+            answer = f"couldn't check on that task: {exc}"
+        await self._post_ai_result(channel, prompt, answer)
+
+    async def _post_ai_result(self, channel: str, prompt: str, answer: str):
+        """Post "ai task: <prompt>", pause 2s, then the answer lines.
+
+        Every line ends " -- tacitus" (tagged_line/split_answer_lines
+        append it without doubling). Fresh messages (id "" so the
+        queue never acks a phantom id), like /np.
+        """
+        try:
+            self.send_queue.enqueue(
+                OutboundMessage(
+                    id="",
+                    channel=channel,
+                    text=tagged_line(echo_line(prompt)),
+                    kind="privmsg",
+                )
+            )
+            await asyncio.sleep(AI_POST_GAP_SEC)
+            lines = split_answer_lines(answer)
+            if not lines:
+                lines = [tagged_line("that task came back with no answer")]
+            for line in lines:
+                self.send_queue.enqueue(
+                    OutboundMessage(id="", channel=channel, text=line, kind="privmsg")
+                )
+            logger.info(
+                "ai: posted result to %s (%d line(s))", channel, len(lines)
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("ai: posting result to %s failed: %s", channel, exc)
 
     async def _outbox_poll_loop(self):
         """
@@ -402,7 +487,8 @@ class BouncerDaemon:
 
                         # /ai is consumed too: relayed to a tacitus worker
                         # via bidipoqo, never sent to IRC as chat (the
-                        # worker echoes "ai task: ..." + result itself).
+                        # worker only answers; the daemon polls the job
+                        # and posts "ai task: ..." + the answer itself).
                         if kind in ("privmsg", "message") and parse_ai_command(text) is not None:
                             self._in_flight_ids.add(mid)
                             asyncio.create_task(
@@ -516,13 +602,15 @@ class BouncerDaemon:
         self._running = False
         self._shutdown_event.set()
 
-        # Cancel background tasks
-        for task in self._tasks:
+        # Cancel background tasks (including any /ai polls still
+        # waiting on a worker -- shutdown does not wait out the poll)
+        for task in list(self._tasks) + list(self._ai_tasks):
             if not task.done():
                 task.cancel()
 
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
+        await asyncio.gather(*list(self._ai_tasks), return_exceptions=True)
 
         # Stop send queue
         await self.send_queue.stop()
