@@ -5,14 +5,19 @@ import shutil
 import tempfile
 import unittest
 import urllib.error
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from bouncer.ai_command import (
+    MAX_ANSWER_LINE,
     MAX_SUBMIT_TEXT,
     build_ai_payload,
     echo_line,
+    extract_answer,
     parse_ai_command,
+    poll_ai_answer,
+    split_answer_lines,
     submit_ai_task,
+    tagged_line,
 )
 from bouncer.config import BouncerConfig
 from bouncer.daemon import BouncerDaemon
@@ -57,26 +62,103 @@ class TestEchoLine(unittest.TestCase):
 
 
 class TestBuildPayload(unittest.TestCase):
-    def test_template_carries_channel_prompt_and_orders(self):
+    def test_plain_request_answer_only_no_send_instructions(self):
         payload = build_ai_payload("#tcpdirect", "summarize the last hour")
-        self.assertIn('"#tcpdirect"', payload)
-        self.assertIn("summarize the last hour", payload)
-        # exact echo line, wait, then result; failure still reports
-        self.assertIn("ai task: summarize the last hour", payload)
-        self.assertIn("sleep 2", payload)
+        # plain request shape: who asked, where, what
+        self.assertIn(
+            "oz asked in hardchats conversation #tcpdirect: summarize the last hour",
+            payload,
+        )
+        self.assertIn("please take care of it", payload)
+        # answer contract named explicitly, both places
+        self.assertIn("details.answer", payload)
+        self.assertIn("also in\nsummary", payload)
+        self.assertIn("if you\ncannot do it, say so in details.answer", payload)
         self.assertIn("not left waiting", payload)
-        # context route: worker reads history itself
+        # read-only context route stays
         self.assertIn("bouncer_history", payload)
-        self.assertIn("bouncer_send", payload)
-        self.assertIn("custom.casu-mcp/bin/bouncer.py", payload)
-        # prompt/context are data, tag is automatic
+        self.assertIn("read-only", payload)
+        self.assertIn("last 20", payload)
         self.assertIn("background for the request", payload)
-        self.assertIn("adds the", payload)
+        # the redesign: NO send instructions, no send helper, no echo
+        # line for the worker to post, no sleep-and-post choreography
+        self.assertNotIn("bouncer_send", payload)
+        self.assertNotIn("ai task:", payload)
+        self.assertNotIn("sleep 2", payload)
+        self.assertNotIn("post two messages", payload)
 
     def test_payload_capped_at_submit_limit(self):
         payload = build_ai_payload("#chan", "x" * 50000)
         self.assertLessEqual(len(payload), MAX_SUBMIT_TEXT)
-        self.assertIn("post two messages, in this order", payload)
+        self.assertIn("details.answer", payload)
+        self.assertNotIn("bouncer_send", payload)
+
+
+class TestExtractAnswer(unittest.TestCase):
+    def test_details_answer_wins_over_summary(self):
+        result = {"summary": "short", "details": {"answer": "the real answer"}}
+        self.assertEqual(extract_answer(result), "the real answer")
+
+    def test_summary_fallback(self):
+        self.assertEqual(extract_answer({"summary": "just this"}), "just this")
+        self.assertEqual(
+            extract_answer({"summary": "just this", "details": {"answer": "  "}}),
+            "just this",
+        )
+        self.assertEqual(
+            extract_answer({"summary": "just this", "details": "not-a-dict"}),
+            "just this",
+        )
+
+    def test_nothing_usable_is_none(self):
+        for result in (None, "text", {}, {"summary": ""}, {"details": {"answer": 42}}):
+            self.assertIsNone(extract_answer(result), repr(result))
+
+
+class TestTaggedLineAndSplit(unittest.TestCase):
+    def test_tag_appended_once(self):
+        self.assertEqual(tagged_line("hello"), "hello -- tacitus")
+        self.assertEqual(tagged_line("hello -- tacitus"), "hello -- tacitus")
+        self.assertEqual(tagged_line("hello -- TACITUS  "), "hello -- tacitus")
+        self.assertEqual(tagged_line("hello  --  tacitus"), "hello -- tacitus")
+
+    def test_short_answer_one_tagged_line(self):
+        self.assertEqual(split_answer_lines("all done"), ["all done -- tacitus"])
+        self.assertEqual(
+            split_answer_lines("all done -- tacitus"), ["all done -- tacitus"]
+        )
+
+    def test_newlines_are_paragraph_breaks(self):
+        lines = split_answer_lines("first line\n\nsecond -- tacitus\nthird")
+        self.assertEqual(
+            lines,
+            ["first line -- tacitus", "second -- tacitus", "third -- tacitus"],
+        )
+
+    def test_long_answer_wrapped_within_cap_tag_included(self):
+        answer = "word " * 300  # ~1500 chars
+        lines = split_answer_lines(answer.strip())
+        self.assertGreater(len(lines), 2)
+        for line in lines:
+            self.assertLessEqual(len(line), MAX_ANSWER_LINE)
+            self.assertTrue(line.endswith(" -- tacitus"))
+            self.assertNotIn("-- tacitus -- tacitus", line)
+        # no words lost in the wrap
+        rejoined = " ".join(line[: -len(" -- tacitus")] for line in lines)
+        self.assertEqual(rejoined.split(), answer.split())
+
+    def test_single_long_word_hard_split(self):
+        lines = split_answer_lines("x" * 1000)
+        self.assertGreater(len(lines), 2)
+        for line in lines:
+            self.assertLessEqual(len(line), MAX_ANSWER_LINE)
+
+    def test_empty_and_control_chars(self):
+        self.assertEqual(split_answer_lines(""), [])
+        self.assertEqual(split_answer_lines("  \n \n"), [])
+        self.assertEqual(
+            split_answer_lines("a\x00b\x07c"), ["abc -- tacitus"]
+        )
 
 
 def _fake_response(payload):
@@ -112,6 +194,7 @@ class TestSubmit(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(seen["auth"], "Bearer sekrit")
         self.assertIn("do a thing", seen["body"]["text"])
+        self.assertNotIn("bouncer_send", seen["body"]["text"])
 
     async def test_no_token_no_http(self):
         with patch("bouncer.ai_command.urllib.request.urlopen") as urlopen:
@@ -157,6 +240,211 @@ class TestSubmit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 2)
 
 
+def _scripted_fetch(script):
+    """async fetch returning scripted (payload, error) pairs in order."""
+    items = list(script)
+    calls = []
+
+    async def fetch():
+        calls.append(1)
+        if len(items) > 1:
+            return items.pop(0)
+        return items[0]
+
+    fetch.calls = calls
+    return fetch
+
+
+async def _no_sleep(_seconds):
+    return None
+
+
+class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
+    async def test_pending_then_ok_extracts_details_answer(self):
+        fetch = _scripted_fetch(
+            [
+                ({"ok": True, "status": "pending", "result": None}, None),
+                ({"ok": True, "status": "pending", "result": None}, None),
+                (
+                    {
+                        "ok": True,
+                        "status": "ok",
+                        "result": {
+                            "status": "ok",
+                            "summary": "summary text",
+                            "details": {"answer": "answer text", "done": True},
+                        },
+                    },
+                    None,
+                ),
+            ]
+        )
+        sleeps = []
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
+
+        answer = await poll_ai_answer(
+            "https://api.example",
+            "sekrit",
+            "bp-1",
+            poll_interval_sec=5.0,
+            fetch=fetch,
+            sleep=fake_sleep,
+        )
+        self.assertEqual(answer, "answer text")
+        self.assertEqual(len(fetch.calls), 3)
+        self.assertEqual(sleeps, [5.0, 5.0])
+
+    async def test_ok_summary_fallback_and_no_answer(self):
+        fetch = _scripted_fetch(
+            [({"ok": True, "status": "ok", "result": {"summary": "only summary"}}, None)]
+        )
+        answer = await poll_ai_answer(
+            "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
+        )
+        self.assertEqual(answer, "only summary")
+
+        fetch = _scripted_fetch(
+            [({"ok": True, "status": "ok", "result": {"status": "ok"}}, None)]
+        )
+        answer = await poll_ai_answer(
+            "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
+        )
+        self.assertIn("no answer", answer)
+
+    async def test_error_result_is_failure_text_with_summary(self):
+        fetch = _scripted_fetch(
+            [
+                (
+                    {
+                        "ok": True,
+                        "status": "error",
+                        "result": {
+                            "status": "error",
+                            "summary": "safety check refused",
+                            "details": {},
+                        },
+                    },
+                    None,
+                )
+            ]
+        )
+        answer = await poll_ai_answer(
+            "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
+        )
+        self.assertIn("couldn't do that one", answer)
+        self.assertIn("safety check refused", answer)
+
+    async def test_needs_result_is_terminal_failure(self):
+        fetch = _scripted_fetch(
+            [
+                (
+                    {
+                        "ok": True,
+                        "status": "needs",
+                        "result": {
+                            "status": "ok",
+                            "summary": "needs a follow-up",
+                            "details": {"done": False},
+                        },
+                    },
+                    None,
+                )
+            ]
+        )
+        answer = await poll_ai_answer(
+            "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
+        )
+        self.assertIn("couldn't finish", answer)
+        self.assertEqual(len(fetch.calls), 1)
+
+    async def test_http_failures_retried_then_failure_text(self):
+        fetch = _scripted_fetch([(None, "HTTP 502 bad gateway")])
+        answer = await poll_ai_answer(
+            "https://api.example",
+            "sekrit",
+            "bp-1",
+            max_consecutive_errors=3,
+            fetch=fetch,
+            sleep=_no_sleep,
+        )
+        self.assertIn("couldn't check on that task", answer)
+        self.assertIn("HTTP 502", answer)
+        self.assertEqual(len(fetch.calls), 3)
+
+    async def test_transient_failure_recovers(self):
+        fetch = _scripted_fetch(
+            [
+                (None, "network error: boom"),
+                (
+                    {
+                        "ok": True,
+                        "status": "ok",
+                        "result": {"details": {"answer": "recovered"}},
+                    },
+                    None,
+                ),
+            ]
+        )
+        answer = await poll_ai_answer(
+            "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
+        )
+        self.assertEqual(answer, "recovered")
+
+    async def test_timeout_is_failure_text(self):
+        clock = [1000.0]
+
+        async def fake_sleep(seconds):
+            clock[0] += seconds
+
+        fetch = _scripted_fetch(
+            [({"ok": True, "status": "pending", "result": None}, None)]
+        )
+        answer = await poll_ai_answer(
+            "https://api.example",
+            "sekrit",
+            "bp-1",
+            poll_interval_sec=5.0,
+            timeout_sec=12.0,
+            fetch=fetch,
+            sleep=fake_sleep,
+            monotonic=lambda: clock[0],
+        )
+        self.assertIn("timed out", answer)
+
+    async def test_status_fetch_uses_machine_bearer_and_id(self):
+        seen = {}
+
+        def fake_urlopen(req, timeout=None):
+            seen["url"] = req.full_url
+            seen["auth"] = req.get_header("Authorization")
+            seen["method"] = req.get_method()
+            return _fake_response(
+                {
+                    "ok": True,
+                    "id": "bp-20261212-011511-dac5e4",
+                    "status": "ok",
+                    "result": {"details": {"answer": "via http"}},
+                }
+            )
+
+        with patch("bouncer.ai_command.urllib.request.urlopen", fake_urlopen):
+            answer = await poll_ai_answer(
+                "https://api.example/bidipoqo/api/bidipoqo/",
+                "sekrit",
+                "bp-20261212-011511-dac5e4",
+                sleep=_no_sleep,
+            )
+        self.assertEqual(answer, "via http")
+        self.assertEqual(
+            seen["url"],
+            "https://api.example/bidipoqo/api/bidipoqo/status?id=bp-20261212-011511-dac5e4",
+        )
+        self.assertEqual(seen["auth"], "Bearer sekrit")
+        self.assertEqual(seen["method"], "GET")
+
+
 class TestDaemonAiHandler(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp()
@@ -176,46 +464,113 @@ class TestDaemonAiHandler(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
-    async def test_submits_and_acks_never_sends_to_irc(self):
+    def enqueued_texts(self):
+        return [c.args[0].text for c in self.daemon.send_queue.enqueue.call_args_list]
+
+    async def drain_ai_tasks(self):
+        if self.daemon._ai_tasks:
+            await asyncio.gather(*list(self.daemon._ai_tasks))
+
+    async def test_submit_acks_then_polls_and_posts_echo_gap_answer(self):
         self.daemon._in_flight_ids.add("m1")
+        events = []
+
+        def record_enqueue(msg):
+            events.append(("enqueue", msg.channel, msg.text))
+
+        self.daemon.send_queue.enqueue = MagicMock(side_effect=record_enqueue)
+
+        async def fake_sleep(seconds):
+            events.append(("sleep", seconds))
+
         with patch(
             "bouncer.daemon.submit_ai_task",
             new=AsyncMock(return_value=("bp-1", None)),
-        ) as submit:
+        ) as submit, patch(
+            "bouncer.daemon.poll_ai_answer",
+            new=AsyncMock(return_value="the answer -- tacitus"),
+        ) as poll, patch(
+            "bouncer.daemon.asyncio.sleep", new=fake_sleep
+        ):
             await self.daemon._handle_ai_command("m1", "#test_chan", "/ai hi there")
+            # acked + out of in-flight immediately after submit, before
+            # the poll task has posted anything
+            self.daemon.api_client.ack.assert_awaited_once_with(["m1"])
+            self.assertNotIn("m1", self.daemon._in_flight_ids)
+            await self.drain_ai_tasks()
         submit.assert_awaited_once_with(
             "https://mock.api/bidipoqo",
             "mock-submit-token",
             "#test_chan",
             "hi there",
         )
-        self.daemon.api_client.ack.assert_awaited_once_with(["m1"])
-        self.daemon.send_queue.enqueue.assert_not_called()
-        self.assertNotIn("m1", self.daemon._in_flight_ids)
+        poll.assert_awaited_once_with(
+            "https://mock.api/bidipoqo", "mock-submit-token", "bp-1"
+        )
+        # order: echo line, 2s gap, answer; tag exactly once per line
+        self.assertEqual(
+            events,
+            [
+                ("enqueue", "#test_chan", "ai task: hi there -- tacitus"),
+                ("sleep", 2.0),
+                ("enqueue", "#test_chan", "the answer -- tacitus"),
+            ],
+        )
 
     async def test_empty_prompt_consumed_silently_still_acked(self):
         with patch("bouncer.daemon.submit_ai_task", new=AsyncMock()) as submit:
             await self.daemon._handle_ai_command("m2", "#test_chan", "/ai")
+            await self.drain_ai_tasks()
         submit.assert_not_awaited()
         self.daemon.api_client.ack.assert_awaited_once_with(["m2"])
         self.daemon.send_queue.enqueue.assert_not_called()
 
-    async def test_submit_failure_log_only_still_acked(self):
+    async def test_submit_failure_posts_echo_gap_failure_still_acked(self):
         with patch(
             "bouncer.daemon.submit_ai_task",
             new=AsyncMock(return_value=(None, "bidipoqo submit failed: HTTP 401")),
-        ):
+        ), patch("bouncer.daemon.asyncio.sleep", new=AsyncMock()) as sleep:
             await self.daemon._handle_ai_command("m3", "#test_chan", "/ai hi")
+            await self.drain_ai_tasks()
         self.daemon.api_client.ack.assert_awaited_once_with(["m3"])
-        self.daemon.send_queue.enqueue.assert_not_called()
+        sleep.assert_awaited_once_with(2.0)
+        texts = self.enqueued_texts()
+        self.assertEqual(texts[0], "ai task: hi -- tacitus")
+        self.assertIn("couldn't submit that task", texts[1])
+        self.assertIn("HTTP 401", texts[1])
+        self.assertTrue(texts[1].endswith(" -- tacitus"))
 
-    async def test_ack_even_when_submit_raises(self):
+    async def test_ack_and_failure_post_even_when_submit_raises(self):
         with patch(
             "bouncer.daemon.submit_ai_task",
             new=AsyncMock(side_effect=RuntimeError("boom")),
-        ):
+        ), patch("bouncer.daemon.asyncio.sleep", new=AsyncMock()):
             await self.daemon._handle_ai_command("m4", "#test_chan", "/ai hi")
+            await self.drain_ai_tasks()
         self.daemon.api_client.ack.assert_awaited_once_with(["m4"])
+        texts = self.enqueued_texts()
+        self.assertEqual(texts[0], "ai task: hi -- tacitus")
+        self.assertIn("couldn't submit that task", texts[1])
+        self.assertIn("boom", texts[1])
+
+    async def test_long_answer_posted_as_capped_tagged_lines(self):
+        answer = "word " * 200
+        with patch(
+            "bouncer.daemon.submit_ai_task",
+            new=AsyncMock(return_value=("bp-2", None)),
+        ), patch(
+            "bouncer.daemon.poll_ai_answer",
+            new=AsyncMock(return_value=answer.strip()),
+        ), patch("bouncer.daemon.asyncio.sleep", new=AsyncMock()):
+            await self.daemon._handle_ai_command("m5", "#test_chan", "/ai long one")
+            await self.drain_ai_tasks()
+        texts = self.enqueued_texts()
+        self.assertEqual(texts[0], "ai task: long one -- tacitus")
+        self.assertGreater(len(texts), 3)
+        for line in texts:
+            self.assertLessEqual(len(line), MAX_ANSWER_LINE)
+            self.assertTrue(line.endswith(" -- tacitus"))
+            self.assertNotIn("-- tacitus -- tacitus", line)
 
 
 if __name__ == "__main__":
