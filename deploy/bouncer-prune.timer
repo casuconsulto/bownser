@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly hardchats kv stale-key prune (dry-run)
+
+[Timer]
+OnCalendar=Mon *-*-* 04:30:00
+Persistent=true
+RandomizedDelaySec=30m
+
+[Install]
+WantedBy=timers.target
