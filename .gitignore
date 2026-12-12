@@ -66,3 +66,7 @@ env/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# SQLite archive + its token (runtime state, never committed)
+archive/
+archive.env

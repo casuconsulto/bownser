@@ -1,0 +1,16 @@
+[Unit]
+Description=Hardchats archive query service (bownser sqlite scrollback/search)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=oz
+WorkingDirectory=/srv/projects/bownser
+EnvironmentFile=/srv/projects/bownser/archive.env
+ExecStart=/usr/bin/python3 /srv/projects/bownser/archive_service.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -154,6 +154,40 @@ python -m unittest discover -s tests -p "test_*.py" -v
 
 ---
 
+## Archive (scrollback + search)
+
+The daemon appends every enriched event to `logs/irc-YYYY-MM-DD.ndjson`
+(flush + fsync per batch — that log is the source of truth). The KV hot
+window only keeps 500 messages/channel, so `bouncer/archive_index.py`
+builds a queryable SQLite copy at `archive/archive.db` (WAL, FTS5 when
+the local sqlite build has it, LIKE fallback otherwise; not in git).
+
+`archive_service.py` (systemd unit `deploy/archive.service`, user `oz`,
+127.0.0.1:8014, token in `archive.env` as `ARCHIVE_TOKEN`, mode 600)
+tails the logs every 5s (per-file byte offsets in the db make re-scans
+nearly free; partial trailing lines are picked up next scan) and serves,
+all behind `Authorization: Bearer <ARCHIVE_TOKEN>`:
+
+- `GET /archive/history?channel=<chan>&before_ts=<float>&limit=<n<=200>`
+  → `{ok, messages:[{id,ts,channel,nick,text,type,prefix,echo}]` ascending
+  ts, strictly before `before_ts` (omit for latest), `has_more}`.
+  Channel match is case-insensitive exact.
+- `GET /archive/search?q=<text>&channel=<optional>&limit=<n<=100>&before_ts=<float>`
+  → `{ok, results:[same shape, newest first], has_more}` (FTS5 prefix
+  terms ANDed, safely quoted; LIKE fallback).
+- `GET /archive/health` → `{ok, count, oldest_ts, newest_ts, fts5}`.
+
+Public route: `https://cloud.casuconsulto.click/archive/*` (caddy →
+127.0.0.1:8014). Note `api.casuconsulto.click` is the EC2 box, not this
+one, so the archive does not live under it.
+
+One-off imports: `python3 tools/import_archive.py` (all logs,
+incremental). KV backfill exports (hub KV shape, ts in ms):
+`python3 tools/import_archive.py --kv kv-export.jsonl` — full scan with
+secondary dedup on (channel, ms-rounded ts, nick, type, +text for
+non-system types), since KV ids/text don't always match the NDJSON
+original (system-event text is synthesized in KV).
+
 ## License
 
 This project is licensed under the **WTFPL** (Do What The Fuck You Want To Public License) - see the [LICENSE](LICENSE) file for details.
