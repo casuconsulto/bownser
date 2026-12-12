@@ -1,5 +1,7 @@
 import asyncio
 from collections import deque
+import json
+from pathlib import Path
 import shutil
 import tempfile
 import unittest
@@ -180,12 +182,33 @@ class TestDaemonIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.daemon._ingest_buffer), 1)
         summary = self.daemon._ingest_buffer[0]
         self.assertIn("ansi art block: 4 lines from ascii_artist", summary["text"])
+        # raw lines ride the summary verbatim for the art viewer;
+        # art_ids is daemon-internal and never reaches ingest
+        self.assertEqual(summary["art_lines"], art_lines)
+        self.assertTrue(summary["is_art"])
+        self.assertEqual(summary["burst_count"], 4)
+        self.assertNotIn("art_ids", summary)
+
+        # NDJSON log: every raw line as it arrived, plus the summary
+        # (with art_ids) so the archive importer can collapse its
+        # index and serve art_lines in scrollback
+        logged = []
+        for path in Path(self.test_dir).glob("irc-*.ndjson"):
+            logged.extend(json.loads(l) for l in
+                          path.read_text(encoding="utf-8").splitlines() if l)
+        self.assertEqual([e["text"] for e in logged[:4]], art_lines)
+        self.assertEqual(len(logged), 5)
+        logged_summary = logged[4]
+        self.assertEqual(logged_summary["art_lines"], art_lines)
+        self.assertEqual(logged_summary["art_ids"],
+                         ["art-0", "art-1", "art-2", "art-3"])
 
         # Flush to ingest
         await self.daemon.flush_ingest_buffer()
         self.assertEqual(len(ingested_batches), 1)
         self.assertEqual(len(ingested_batches[0]), 1)
         self.assertIn("ansi art block", ingested_batches[0][0]["text"])
+        self.assertEqual(ingested_batches[0][0]["art_lines"], art_lines)
 
     async def test_users_snapshot_rides_with_flush(self):
         calls = []

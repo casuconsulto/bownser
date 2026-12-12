@@ -175,6 +175,22 @@ class BouncerDaemon:
         """Append evaluated events to inbound buffer under lock."""
         if not events:
             return
+        # Art summaries also go to the NDJSON log. The raw lines were
+        # already logged individually as they arrived (step 4 in
+        # _handle_irc_event), but the summary itself only existed on
+        # the ingest path, so the archive could never serve art_lines
+        # for scrollback. Appending it here — with art_ids naming the
+        # collapsed raw events — lets the archive importer collapse
+        # its index to the summary while the log keeps every raw line.
+        # art_ids is daemon-internal: stripped from the ingest copy.
+        ingest_events = []
+        for ev in events:
+            if ev.get("art_lines"):
+                await self.ndjson_logger.log_event(ev)
+            if "art_ids" in ev:
+                ev = {k: v for k, v in ev.items() if k != "art_ids"}
+            ingest_events.append(ev)
+        events = ingest_events
         async with self._ingest_lock:
             for ev in events:
                 if len(self._ingest_buffer) == self._ingest_buffer.maxlen:
