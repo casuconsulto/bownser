@@ -10,13 +10,16 @@ become searchable within seconds.
 
 Endpoints (all require `Authorization: Bearer <ARCHIVE_TOKEN>`):
   GET /archive/history?channel=<chan>&before_ts=<float>&limit=<n<=200>
-      -> {ok, messages:[{id,ts,channel,nick,text,type,prefix,echo}
-          ascending ts], has_more}
+      -> {ok, messages:[{id,ts,channel,nick,text,type,prefix,echo,
+          is_art,burst_count,art_lines} ascending ts], has_more}
       Strictly before before_ts; omit before_ts for the latest page.
-      Channel match is case-insensitive exact.
+      Channel match is case-insensitive exact. art_lines is the raw
+      collapsed lines for an art summary (capped 100/600/32k), null
+      for normal chat and pre-art_lines summaries.
   GET /archive/search?q=<text>&channel=<optional>&limit=<n<=100>
           &before_ts=<float>
       -> {ok, results:[same shape, newest first], has_more}
+      Matches summary/message text and terms inside art_lines.
   GET /archive/health -> {ok, count, oldest_ts, newest_ts, fts5}
 
 Env: ARCHIVE_TOKEN (required), ARCHIVE_DB (default archive/archive.db),

@@ -52,8 +52,8 @@ backed by Vercel KV / Upstash Redis. See `web/README.md` for the setup
 
 2. **Inbound Buffering, Burst Detection & Ingest (`POST /ingest`):**
    - Captures `PRIVMSG`, `NOTICE`, `JOIN`, `PART`, `QUIT`, `NICK`, `TOPIC` (and RPL_TOPIC `332`), and `MODE` events.
-   - **Burst Detection & ANSI Art Collapsing**: Buffers rapid consecutive messages from a user within a configurable window (`BURST_WINDOW_SEC=1.5`). Detects Unicode block art (`[\u2500-\u259F\u25A0-\u25FF]`), dense mIRC color floods, repeated divider lines, and low-alpha ASCII art figures, collapsing the entire flood into a single summary line (`[ansi art block: N lines from user]`) before ingestion.
-   - Raw full events remain preserved in local daily NDJSON cold storage while keeping Vercel KV and the web UI clean.
+   - **Burst Detection & ANSI Art Collapsing**: Buffers rapid consecutive messages from a user within a configurable window (`BURST_WINDOW_SEC=1.5`). Detects Unicode block art (`[\u2500-\u259F\u25A0-\u25FF]`), dense mIRC color floods, repeated divider lines, and low-alpha ASCII art figures, collapsing the entire flood into a single summary line (`[ansi art block: N lines from user]`) before ingestion. The summary carries `is_art`, `burst_count` (the true line count), and `art_lines`: the collapsed lines raw as received, IRC codes/leading spaces/blank lines intact, capped at 100 lines / 600 chars per line / 32k chars total (truncated past the caps; `burst_count` is not). Single-line art keeps its own text with `is_art` set and no `art_lines`.
+   - Raw full events remain preserved in local daily NDJSON cold storage while keeping Vercel KV and the web UI clean. The art summary is appended to the NDJSON log too (with daemon-internal `art_ids` naming the collapsed raw events, stripped before ingest), so the archive below can serve the same collapsed block in scrollback.
    - Formats structured payloads `{ id, ts, type, channel, nick, target, text }`.
    - Batches events every `INGEST_FLUSH_MS` (default `300ms`).
    - Bounded in-memory retry buffer (capped at `MAX_INGEST_BUFFER_SIZE=5000` events) prevents memory exhaustion and drops oldest items only under sustained API outages without crashing the IRC socket.
@@ -169,13 +169,27 @@ nearly free; partial trailing lines are picked up next scan) and serves,
 all behind `Authorization: Bearer <ARCHIVE_TOKEN>`:
 
 - `GET /archive/history?channel=<chan>&before_ts=<float>&limit=<n<=200>`
-  → `{ok, messages:[{id,ts,channel,nick,text,type,prefix,echo}]` ascending
-  ts, strictly before `before_ts` (omit for latest), `has_more}`.
-  Channel match is case-insensitive exact.
+  → `{ok, messages:[{id,ts,channel,nick,text,type,prefix,echo,is_art,
+  burst_count,art_lines}]` ascending ts, strictly before `before_ts`
+  (omit for latest), `has_more}`. Channel match is case-insensitive exact.
 - `GET /archive/search?q=<text>&channel=<optional>&limit=<n<=100>&before_ts=<float>`
   → `{ok, results:[same shape, newest first], has_more}` (FTS5 prefix
   terms ANDed, safely quoted; LIKE fallback).
 - `GET /archive/health` → `{ok, count, oldest_ts, newest_ts, fts5}`.
+
+Art summaries in the archive: `art_lines` holds the collapsed raw lines
+(same caps as ingest), `burst_count` the true count. Importing a summary
+that carries `art_ids` deletes those raw rows from the SQLite index only
+— the NDJSON log keeps them — so history shows the collapsed block, not
+the flood plus its summary. Search matches the summary text as before
+and also terms inside `art_lines`, so words in the art stay findable.
+Summaries imported before `art_lines` existed return `art_lines: null`
+(their `is_art`/`burst_count` are backfilled from the stored raw event
+when the db migrates; the lines themselves are not reconstructed — the
+raw flood rows from before this change remain in the index as-is). The
+`is_art`/`burst_count`/`art_lines` columns are added in place on connect
+(`ALTER TABLE ADD COLUMN`), so an existing `archive.db` migrates without
+a rebuild and old code can still read it.
 
 Public route: `https://cloud.casuconsulto.click/archive/*` (caddy →
 127.0.0.1:8014). Note `api.casuconsulto.click` is the EC2 box, not this
