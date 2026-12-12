@@ -101,8 +101,11 @@ fails loudly on divergence.
    - *the real home:* `./scripts/merge-into-hub.sh`, then set the env vars
      on the **projects-hub** project and redeploy the hub with the
      extended deploy set — `index.html + assets/ + how-i-use-ai/ +
-     infra/ + hardchats/ + api/ + .vercel/`. the `api/` and `hardchats/`
-     dirs are new; the old deploy set without them 404s the ui.
+     infra/ + hardchats/ + api/ + cad-pems/ + vercel.json + .vercel/`
+     (the manifest in the deploy-budget registry is the contract; a
+     partial set silently 404s the missing dirs live). deploys go
+     through the deployment driver, preview first — never a hand-rolled
+     vercel cli copy.
      the ui is then at `casuconsulto.click/hardchats`, no dns change.
 4. **daemon.** wire your local daemon to the three daemon endpoints
    (curl below), or start from `scripts/outbox-poller.mjs`, which
