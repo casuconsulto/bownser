@@ -78,6 +78,12 @@ class BouncerConfig:
     # API Sync settings
     bouncer_api_base: str = "https://casuconsulto.click/api/bouncer"
     bouncer_api_token: str = ""
+    # bidipoqo machine submit for the /ai command (see ai_command.py);
+    # token unset = /ai consumed + logged, nothing submitted.
+    bidipoqo_api_base: str = (
+        "https://api.casuconsulto.click/bidipoqo/api/bidipoqo"
+    )
+    bidipoqo_submit_token: Optional[str] = None
     ingest_flush_ms: int = 300
     outbox_poll_ms: int = 1500
     max_history_per_chan: int = 500
@@ -148,6 +154,11 @@ class BouncerConfig:
                 "BOUNCER_API_BASE", "https://casuconsulto.click/api/bouncer"
             ).rstrip("/"),
             bouncer_api_token=get_val("BOUNCER_API_TOKEN", "") or "",
+            bidipoqo_api_base=get_val(
+                "BIDIPOQO_API_BASE",
+                "https://api.casuconsulto.click/bidipoqo/api/bidipoqo",
+            ).rstrip("/"),
+            bidipoqo_submit_token=get_val("BIDIPOQO_SUBMIT_TOKEN"),
             ingest_flush_ms=parse_int(get_val("INGEST_FLUSH_MS"), 300),
             outbox_poll_ms=parse_int(get_val("OUTBOX_POLL_MS"), 1500),
             max_history_per_chan=parse_int(get_val("MAX_HISTORY_PER_CHAN"), 500),

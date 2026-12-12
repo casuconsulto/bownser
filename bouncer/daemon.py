@@ -11,6 +11,7 @@ import random
 import time
 from typing import Any, Dict, List, Optional, Set
 
+from .ai_command import parse_ai_command, submit_ai_task
 from .archiver import DriveArchiver, NdjsonLogger
 from .burst import BurstManager
 from .channel_state import ChannelState
@@ -314,6 +315,50 @@ class BouncerDaemon:
                 logger.warning("np: ack failed for %s: %s", mid, exc)
             self._in_flight_ids.discard(mid)
 
+    async def _handle_ai_command(self, mid: str, channel: str, text: str):
+        """Run a consumed /ai command: submit it to bidipoqo, ack, done.
+
+        The prompt never reaches IRC. The tacitus worker reports back in
+        the originating channel itself ("ai task: ..." echo, pause, then
+        result -- see ai_command.build_ai_payload). A bare /ai (empty
+        prompt) is consumed silently and logged. A failed submit is
+        log-only too: no daemon-sent failure line, silence in channel.
+        The outbox item is acked in all cases so it leaves the queue.
+        """
+        try:
+            prompt = parse_ai_command(text) or ""
+            if not prompt:
+                logger.info("ai: empty /ai prompt in %s, consumed silently", channel)
+            elif not channel:
+                logger.warning("ai: /ai with no channel, not submitting")
+            else:
+                job_id, error = await submit_ai_task(
+                    self.config.bidipoqo_api_base,
+                    self.config.bidipoqo_submit_token,
+                    channel,
+                    prompt,
+                )
+                if job_id:
+                    logger.info(
+                        "ai: submitted /ai from %s as bidipoqo job %s",
+                        channel,
+                        job_id,
+                    )
+                else:
+                    logger.warning(
+                        "ai: submit failed for %s (silence in channel): %s",
+                        channel,
+                        error,
+                    )
+        except Exception as exc:
+            logger.warning("ai: command failed: %s", exc)
+        finally:
+            try:
+                await self.api_client.ack([mid])
+            except Exception as exc:
+                logger.warning("ai: ack failed for %s: %s", mid, exc)
+            self._in_flight_ids.discard(mid)
+
     async def _outbox_poll_loop(self):
         """
         Poll GET /outbox on a timer with adaptive idle backoff.
@@ -350,6 +395,18 @@ class BouncerDaemon:
                             self._in_flight_ids.add(mid)
                             asyncio.create_task(
                                 self._handle_np_command(
+                                    mid, str(item.get("channel", "")), text
+                                )
+                            )
+                            continue
+
+                        # /ai is consumed too: relayed to a tacitus worker
+                        # via bidipoqo, never sent to IRC as chat (the
+                        # worker echoes "ai task: ..." + result itself).
+                        if kind in ("privmsg", "message") and parse_ai_command(text) is not None:
+                            self._in_flight_ids.add(mid)
+                            asyncio.create_task(
+                                self._handle_ai_command(
                                     mid, str(item.get("channel", "")), text
                                 )
                             )
