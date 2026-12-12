@@ -8,6 +8,7 @@ import asyncio
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -32,9 +33,15 @@ class NdjsonLogger:
         return self.log_dir / f"irc-{date_str}.ndjson"
 
     def _append_sync(self, filepath: Path, lines: List[str]):
+        # flush + fsync per append batch: the ndjson log is the archive
+        # source of truth, so a crash must not take buffered convo with
+        # it. batches are small and infrequent; failure stays non-blocking
+        # (caught and logged in log_events).
         with open(filepath, "a", encoding="utf-8") as f:
             for line in lines:
                 f.write(line + "\n")
+            f.flush()
+            os.fsync(f.fileno())
 
     async def log_event(self, event_dict: Dict[str, Any]):
         """Append a single event to today's NDJSON file."""
