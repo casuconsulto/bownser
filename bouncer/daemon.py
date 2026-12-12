@@ -39,6 +39,47 @@ HEARTBEAT_INTERVAL_SEC = 30
 # the echo lands (and reads) before the result follows it.
 AI_POST_GAP_SEC = 2.0
 
+# outbox poll cadence (dec 11 2026 latency fix; oz: "FIX IT" x6).
+# measured before: send -> daemon machine-submit ~4.5s, of which the
+# poll sleep alone averaged ~2.25s (1500ms base ramping +300ms/poll to
+# a 3000ms idle ceiling, sleep-then-poll serial) plus ~0.7s request
+# time with a fresh TLS handshake per poll. each poll is one hub
+# serverless invocation + one KV LRANGE, so constant 300ms polling
+# would cost ~290k function+KV calls/day for a queue that is empty
+# almost always; long-polling would fix latency AND load but needs a
+# hub api change + deploy (deploy budget). chosen: poll at the fast
+# interval (OUTBOX_POLL_MS, default 300ms, period-based so request
+# time overlaps the interval instead of adding to it) for
+# OUTBOX_ACTIVITY_WINDOW_SEC after any chat activity -- /ai and plain
+# sends are typed while chatting, so the window catches them -- then
+# ramp to the idle ceiling. named cost: a cold send after >180s of
+# total silence still waits up to ~2.5s + request time.
+OUTBOX_ACTIVITY_WINDOW_SEC = 180.0
+OUTBOX_IDLE_MAX_SEC = 2.5
+OUTBOX_IDLE_RAMP_SEC = 0.4
+
+
+def next_outbox_interval(
+    now: float,
+    last_activity: float,
+    idle_interval: float,
+    fast_interval: float,
+) -> float:
+    """Poll interval for the next outbox cycle.
+
+    Inside the activity window: the fast interval, and the idle ramp
+    resets (caller stores the returned value as the new idle_interval
+    only when outside the window -- see _outbox_poll_loop). Outside:
+    ramp up by OUTBOX_IDLE_RAMP_SEC per poll to the idle ceiling.
+    Pure function so the cadence is unit-testable without the loop.
+    """
+    if now - last_activity <= OUTBOX_ACTIVITY_WINDOW_SEC:
+        return fast_interval
+    return min(
+        max(fast_interval, OUTBOX_IDLE_MAX_SEC),
+        max(fast_interval, idle_interval) + OUTBOX_IDLE_RAMP_SEC,
+    )
+
 
 class BouncerDaemon:
     def __init__(self, config: BouncerConfig):
@@ -46,11 +87,22 @@ class BouncerDaemon:
         self._running = False
         self._shutdown_event = asyncio.Event()
 
-        # HTTP API client
+        # HTTP API clients: ingest/ack on one keep-alive connection,
+        # outbox polling on its own, so a slow ingest post can never
+        # queue ahead of a poll and re-add the latency the fast
+        # cadence exists to remove.
         self.api_client = BouncerApiClient(
             api_base=self.config.bouncer_api_base,
             api_token=self.config.bouncer_api_token,
         )
+        self.outbox_client = BouncerApiClient(
+            api_base=self.config.bouncer_api_base,
+            api_token=self.config.bouncer_api_token,
+        )
+        # last chat activity (monotonic): drives the fast outbox
+        # cadence. starts at "now" so a fresh daemon polls fast while
+        # channels join and first traffic lands.
+        self._last_activity = time.monotonic()
 
         # Local NDJSON logger
         self.ndjson_logger = NdjsonLogger(log_dir=self.config.log_dir)
@@ -135,6 +187,11 @@ class BouncerDaemon:
     async def _handle_irc_event(self, event: IrcEvent):
         """Called whenever the IRC client parses an event."""
         event_dict = event.to_dict()
+        # chat lines count as activity for the outbox cadence;
+        # membership/ping noise does not, or the fast window would
+        # never close in a channel with joins and parts.
+        if event_dict.get("type") in ("privmsg", "action", "notice"):
+            self._last_activity = time.monotonic()
 
         # 1. Membership state first: every join/part/quit/nick/kick/
         # mode/names event updates the user list, whether or not it
@@ -190,6 +247,7 @@ class BouncerDaemon:
 
     async def _handle_outbound_echo(self, msg: OutboundMessage, line: str):
         """Echo sent outbound lines into local logger and ingest stream."""
+        self._last_activity = time.monotonic()
         # Synthesize echo event
         now = time.time()
         echo_type = "action" if msg.kind == "action" else "privmsg"
@@ -448,24 +506,31 @@ class BouncerDaemon:
 
     async def _outbox_poll_loop(self):
         """
-        Poll GET /outbox on a timer with adaptive idle backoff.
-        Base: OUTBOX_POLL_MS (e.g. 1500ms) -> Max: 3000ms when idle.
+        Poll GET /outbox activity-aware (see OUTBOX_* constants):
+        fast interval (OUTBOX_POLL_MS, default 300ms) inside the
+        activity window, ramping to the 2.5s idle ceiling outside it.
+        Period-based: the interval is measured from poll start, so
+        request time overlaps it instead of stacking on top -- the old
+        sleep-then-poll serial loop made every cycle sleep + ~0.7s
+        request, which is how a 1.5-3s cadence produced a ~4.5s leg.
         """
-        base_delay = max(0.2, self.config.outbox_poll_ms / 1000.0)
-        max_delay = max(base_delay, 3.0)
-        current_delay = base_delay
+        fast_interval = max(0.1, self.config.outbox_poll_ms / 1000.0)
+        idle_interval = fast_interval
 
         while self._running:
+            cycle_start = time.monotonic()
             try:
-                await asyncio.sleep(current_delay)
-
                 # Skip polling if IRC socket is not ready to send
                 if not self.irc_client.is_connected:
+                    await asyncio.sleep(fast_interval)
                     continue
 
-                items = await self.api_client.get_outbox()
+                items = await self.outbox_client.get_outbox()
                 if items:
-                    current_delay = base_delay  # Reset delay when active
+                    # something was queued: oz is at the keyboard,
+                    # keep the fast window open and reset the ramp.
+                    self._last_activity = time.monotonic()
+                    idle_interval = fast_interval
                     new_msgs: List[OutboundMessage] = []
                     for item in items:
                         mid = str(item.get("id", ""))
@@ -515,15 +580,20 @@ class BouncerDaemon:
                     if new_msgs:
                         logger.info("Enqueued %d messages from outbox", len(new_msgs))
                         self.send_queue.enqueue_many(new_msgs)
-                else:
-                    # Adaptive idle backoff: gradually increment up to max_delay
-                    current_delay = min(max_delay, current_delay + 0.3)
-
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 logger.error("Error in outbox poll loop: %s", exc)
-                current_delay = max_delay
+                idle_interval = OUTBOX_IDLE_MAX_SEC
+
+            interval = next_outbox_interval(
+                time.monotonic(), self._last_activity,
+                idle_interval, fast_interval,
+            )
+            if interval > fast_interval:
+                idle_interval = interval
+            elapsed = time.monotonic() - cycle_start
+            await asyncio.sleep(max(0.0, interval - elapsed))
 
     async def _irc_supervisor_loop(self):
         """

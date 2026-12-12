@@ -59,7 +59,7 @@ backed by Vercel KV / Upstash Redis. See `web/README.md` for the setup
    - Bounded in-memory retry buffer (capped at `MAX_INGEST_BUFFER_SIZE=5000` events) prevents memory exhaustion and drops oldest items only under sustained API outages without crashing the IRC socket.
 
 3. **Outbound Queue Consumption (`GET /outbox` + `POST /ack`):**
-   - Polls `GET ${BOUNCER_API_BASE}/outbox` on a timer with adaptive idle backoff (`1500ms` -> `3000ms`).
+   - Polls `GET ${BOUNCER_API_BASE}/outbox` activity-aware: every `OUTBOX_POLL_MS` (default `300ms`, period-based) for 180s after any chat activity (inbound privmsg/action/notice, outbound echo, outbox items found), then ramping `+400ms`/poll to a `2500ms` idle ceiling. Each poll is one serverless invocation + one KV `LRANGE`, so constant fast polling would burn ~170k function+KV calls/day around the clock for a queue that is empty almost always; the activity window spends that only while oz is plausibly typing. A cold send after >180s of total silence still waits up to the idle ceiling (~2.5s + request time) -- that is the named cost. The outbox client holds a dedicated keep-alive connection (ingest/ack use another), so polls skip the ~0.3s TCP+TLS handshake the old per-request urllib path paid every time. Long-polling the endpoint would beat both on latency/load but needs a hub API change + deploy; daemon-only gets the typical leg under 1s.
    - Handles payloads of `{ id, ts, channel, text, kind }` (`privmsg`, `action`, `join`, `part`, `raw`).
    - **Anti-Flood Rate Limiter:** Strictly paces commands according to `IRC_SEND_DELAY_MS` (default `700ms`) to avoid IRC `Excess Flood` server disconnects.
    - **Command Injection Prevention:** Strips null bytes, splits multi-line messages safely across distinct protocol lines, and prevents CRLF header injection.
@@ -96,7 +96,7 @@ Settings can be specified via environment variables or a `.env` file in the work
 | `BIDIPOQO_API_BASE` | `https://api.casuconsulto.click/bidipoqo/api/bidipoqo` | bidipoqo API base for the `/ai` command |
 | `BIDIPOQO_SUBMIT_TOKEN` | `None` | Machine bearer for bidipoqo submit + status polling (`/ai`); unset = `/ai` submit fails and the failure is posted in channel |
 | `INGEST_FLUSH_MS` | `300` | Inbound batch flush interval (ms) |
-| `OUTBOX_POLL_MS` | `1500` | Outbox polling interval (ms) |
+| `OUTBOX_POLL_MS` | `300` | Fast/active outbox poll interval (ms); idle backoff to 2500ms after 180s without chat activity |
 | `MAX_HISTORY_PER_CHAN` | `500` | Ingest history ceiling per channel |
 | `MAX_INGEST_BUFFER_SIZE`| `5000` | Hard cap on in-memory retry buffer |
 | `IRC_SEND_DELAY_MS` | `700` | Minimum delay between outbound IRC lines |

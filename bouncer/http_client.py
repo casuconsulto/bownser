@@ -6,70 +6,115 @@ HTTP API client for Vercel KV-backed sync routes:
 """
 
 import asyncio
-from dataclasses import dataclass
+import http.client
 import json
 import logging
+import threading
 from typing import Any, Dict, List, Optional
-import urllib.error
 import urllib.parse
-import urllib.request
 
 logger = logging.getLogger("bouncer.http")
 
 
 class BouncerApiClient:
     """
-    Non-blocking async HTTP client using standard library urllib executed in worker threads.
+    Non-blocking async HTTP client (stdlib http.client, worker threads).
     Zero external dependencies required.
+
+    One persistent keep-alive connection per client instance, guarded by
+    a lock: the old urllib path paid a fresh TCP+TLS handshake on every
+    call (~0.3s of the ~0.7s outbox poll measured dec 11 2026), which
+    put a hard floor under outbox latency no poll cadence could beat.
+    Callers that must not queue behind each other (outbox polling vs
+    ingest/ack) use separate client instances, hence separate
+    connections. A dead connection (server idle-close, network blip)
+    is dropped and rebuilt; GETs retry once on a fresh connection,
+    POSTs never auto-retry (the server may already have them).
     """
 
     def __init__(self, api_base: str, api_token: str, timeout_sec: float = 8.0):
         self.api_base = api_base.rstrip("/")
-        self.api_token = api_token.strip()
+        self.api_token = api_token
         self.timeout_sec = timeout_sec
+        parsed = urllib.parse.urlsplit(self.api_base)
+        self._scheme = parsed.scheme or "https"
+        self._host = parsed.hostname or ""
+        self._port = parsed.port
+        self._base_path = parsed.path.rstrip("/")
+        self._conn: Optional[http.client.HTTPConnection] = None
+        self._lock = threading.Lock()
 
-    def _build_request(
-        self, endpoint: str, method: str = "GET", payload: Optional[Any] = None
-    ) -> urllib.request.Request:
-        url = f"{self.api_base}/{endpoint.lstrip('/')}"
+    def _connection(self) -> http.client.HTTPConnection:
+        if self._conn is None:
+            cls = (
+                http.client.HTTPSConnection
+                if self._scheme == "https"
+                else http.client.HTTPConnection
+            )
+            self._conn = cls(self._host, self._port, timeout=self.timeout_sec)
+        return self._conn
+
+    def _drop_connection(self):
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+
+    def _sync_request_once(
+        self, endpoint: str, method: str, payload: Optional[Any]
+    ) -> Any:
+        path = f"{self._base_path}/{endpoint.lstrip('/')}"
         data = None
         headers = {
             "User-Agent": "irc-bouncer-daemon/1.0",
             "Accept": "application/json",
+            "Connection": "keep-alive",
         }
         if self.api_token:
             headers["Authorization"] = f"Bearer {self.api_token}"
-
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
-
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        return req
+        conn = self._connection()
+        conn.request(method, path, body=data, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", errors="replace")
+        if resp.status >= 400:
+            logger.warning(
+                "HTTP %d on %s %s: %s", resp.status, method, endpoint, body[:200]
+            )
+            raise RuntimeError(f"HTTP {resp.status} on {method} {endpoint}")
+        if not body:
+            return None
+        try:
+            return json.loads(body)
+        except json.JSONDecodeError:
+            return {"raw": body, "status": resp.status}
 
     def _sync_request(
         self, endpoint: str, method: str = "GET", payload: Optional[Any] = None
     ) -> Any:
-        req = self._build_request(endpoint, method, payload)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-                status = resp.status
-                body = resp.read().decode("utf-8")
-                if not body:
-                    return None
-                try:
-                    return json.loads(body)
-                except json.JSONDecodeError:
-                    return {"raw": body, "status": status}
-        except urllib.error.HTTPError as he:
-            err_body = he.read().decode("utf-8", errors="replace")
-            logger.warning(
-                "HTTP %d on %s %s: %s", he.code, method, endpoint, err_body[:200]
-            )
-            raise
-        except urllib.error.URLError as ue:
-            logger.warning("Network error on %s %s: %s", method, endpoint, ue.reason)
-            raise
+        with self._lock:
+            try:
+                return self._sync_request_once(endpoint, method, payload)
+            except RuntimeError:
+                raise  # HTTP error status: connection is fine, keep it
+            except Exception as exc:
+                # Stale keep-alive (server closed an idle socket) is the
+                # common case and says nothing about the request itself.
+                self._drop_connection()
+                if method != "GET":
+                    logger.warning(
+                        "Network error on %s %s: %s", method, endpoint, exc
+                    )
+                    raise
+                logger.debug(
+                    "Retrying %s %s on a fresh connection after: %s",
+                    method, endpoint, exc,
+                )
+                return self._sync_request_once(endpoint, method, payload)
 
     async def ingest(self, events: List[Dict[str, Any]], users: Optional[Dict[str, Any]] = None, status: Optional[Dict[str, Any]] = None) -> bool:
         """

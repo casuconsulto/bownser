@@ -97,7 +97,7 @@ class TestDaemonIntegration(unittest.IsolatedAsyncioTestCase):
             {"id": "out-1", "channel": "#test_chan", "text": "Outbound 1", "kind": "privmsg"},
             {"id": "out-2", "channel": "#test_chan", "text": "Outbound 2\nLine B", "kind": "privmsg"},
         ]
-        self.daemon.api_client.get_outbox = AsyncMock(return_value=mock_messages)
+        self.daemon.outbox_client.get_outbox = AsyncMock(return_value=mock_messages)
 
         acked_batches = []
         async def mock_ack(ids):

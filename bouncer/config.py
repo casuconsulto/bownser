@@ -86,7 +86,8 @@ class BouncerConfig:
     )
     bidipoqo_submit_token: Optional[str] = None
     ingest_flush_ms: int = 300
-    outbox_poll_ms: int = 1500
+    # fast/active outbox poll interval; idle backoff lives in daemon.py
+    outbox_poll_ms: int = 300
     max_history_per_chan: int = 500
     max_ingest_buffer_size: int = 5000
 
@@ -161,7 +162,7 @@ class BouncerConfig:
             ).rstrip("/"),
             bidipoqo_submit_token=get_val("BIDIPOQO_SUBMIT_TOKEN"),
             ingest_flush_ms=parse_int(get_val("INGEST_FLUSH_MS"), 300),
-            outbox_poll_ms=parse_int(get_val("OUTBOX_POLL_MS"), 1500),
+            outbox_poll_ms=parse_int(get_val("OUTBOX_POLL_MS"), 300),
             max_history_per_chan=parse_int(get_val("MAX_HISTORY_PER_CHAN"), 500),
             max_ingest_buffer_size=parse_int(get_val("MAX_INGEST_BUFFER_SIZE"), 5000),
             irc_send_delay_ms=parse_int(get_val("IRC_SEND_DELAY_MS"), 700),
