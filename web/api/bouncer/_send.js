@@ -72,9 +72,11 @@ module.exports = async (req, res) => {
       const cleaned = lib.cleanText(raw);
       if (cleaned === null) {
         // cleanText returns null for an empty line AND for a line over
-        // 500 chars; only the latter is an error — empty lines are
-        // skipped, long lines are rejected with the reason named.
-        if (raw.trim()) return lib.sendError(res, 400, 'each line is at most 500 chars');
+        // the cap (500 visible chars, formatting excluded); only the
+        // latter is an error — empty lines are skipped (a line of
+        // bare formatting codes is empty), long lines are rejected
+        // with the reason named.
+        if (lib.stripIrcFormatting(raw).trim()) return lib.sendError(res, 400, 'each line is at most 500 chars');
         continue;
       }
       lines.push(cleaned);

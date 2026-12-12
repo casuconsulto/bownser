@@ -242,6 +242,29 @@ async function removeSubscriptionByEndpoint(endpoint) {
 // back from the irc server as an inbound message, so the direction
 // filter alone doesn't catch it — without the nick check, oz gets a
 // push notification for his own messages. (dec 7, 2026.)
+// the notification payload for one stored message. the body is
+// plain text: irc formatting is stripped whole, color digits
+// included — a push that reads "04,12hello" is the digit leak, and
+// a phone notification has no use for bold codes either. an art
+// summary keeps its summary text; a body that was formatting alone
+// (or an art block with no summary) still says something.
+function pushPayload(m) {
+  const plain = lib.stripIrcFormatting(m.text || '').trim();
+  const body = plain
+    ? (m.type === 'action' ? `* ${m.nick} ${plain}` : plain)
+    : (m.is_art || (Array.isArray(m.art_lines) && m.art_lines.length) ? 'ansi art' : '');
+  return {
+    title: `${m.channel} — ${m.nick}`,
+    body,
+    channel: m.channel,
+    id: m.id,
+    ts: m.ts,
+    // deep-link: tapping the notification opens this channel, not
+    // whatever channel the app happened to be sitting on.
+    url: '/hardchats/?channel=' + encodeURIComponent(m.channel),
+  };
+}
+
 async function fanOut(messages, opts) {
   const result = { sent: 0, gone: 0, errors: 0, subs: 0 };
   if (!messages || !messages.length) return result;
@@ -262,16 +285,7 @@ async function fanOut(messages, opts) {
 
   const jobs = [];
   for (const m of pushable) {
-    const payload = {
-      title: `${m.channel} — ${m.nick}`,
-      body: m.type === 'action' ? `* ${m.nick} ${m.text}` : m.text,
-      channel: m.channel,
-      id: m.id,
-      ts: m.ts,
-      // deep-link: tapping the notification opens this channel, not
-      // whatever channel the app happened to be sitting on.
-      url: '/hardchats/?channel=' + encodeURIComponent(m.channel),
-    };
+    const payload = pushPayload(m);
     for (const { raw, sub } of subs) {
       jobs.push(
         sendPush(sub, payload)
@@ -301,6 +315,7 @@ module.exports = {
   removeSubscription,
   removeSubscriptionByEndpoint,
   sendPush,
+  pushPayload,
   fanOut,
   // test hooks — not used by the endpoints, only by /tmp/pushref/test-push.js
   _internals: { encryptPayload, vapidJwt, hkdf, hkdfExtract, hkdfExpand },

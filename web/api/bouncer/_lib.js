@@ -8,6 +8,10 @@
 //   KV_REST_API_URL / UPSTASH_REDIS_REST_URL
 //   KV_REST_API_TOKEN / UPSTASH_REDIS_REST_TOKEN
 //   BOUNCER_API_TOKEN        — daemon bearer token
+//   BOUNCER_MCP_TOKEN        — casu-mcp bearer (messages/send/status
+//                              via mcp.casuconsulto.click/bouncer;
+//                              dedicated so revoking mcp access
+//                              touches neither daemon nor ui)
 //   BOUNCER_UI_PASSCODE      — ui passcode (plaintext, fallback)
 //   BOUNCER_UI_PASSCODE_HASH — sha256 hex of the passcode (preferred)
 //   BOUNCER_UI_SECRET        — hmac secret for session cookies (falls back
@@ -16,7 +20,12 @@
 const crypto = require('crypto');
 
 const MAX_HISTORY = 500;          // messages kept per channel
-const MAX_TEXT = 500;             // chars per message
+const MAX_TEXT = 500;             // visible chars per message (formatting excluded)
+const MAX_TEXT_RAW = 2000;        // raw chars per message, irc codes included
+const MAX_ART_LINES = 100;        // lines kept from one ansi art block
+const MAX_ART_LINE = 600;         // raw chars per art line, codes included
+const MAX_ART_TOTAL = 32 * 1024;  // raw chars across one whole art block
+const MAX_BURST_COUNT = 10000;    // bound on a collapsed burst's line count
 const MAX_EVENTS_PER_INGEST = 200;
 const MAX_USERS_PER_CHANNEL = 1000; // nicks kept in a user-list snapshot
 const MAX_LINES_PER_SEND = 20;    // lines one multiline /send may split into
@@ -175,12 +184,19 @@ function isHttps(req) {
 }
 
 // the ui session: cookie first, bearer session token as a fallback.
+// the dedicated mcp bearer (BOUNCER_MCP_TOKEN, held server-side by
+// casu-mcp) is also accepted here: messages/send/status are the
+// surface mcp wraps, and its token must be revocable without
+// touching the daemon token or oz's ui session.
 function authedUi(req) {
   const cookies = parseCookies(req);
   if (verifySession(cookies.bouncer_session)) return true;
   const auth = req.headers.authorization || '';
-  if (auth.startsWith('Bearer ') && verifySession(auth.slice(7).trim())) return true;
-  return false;
+  if (!auth.startsWith('Bearer ')) return false;
+  const presented = auth.slice(7).trim();
+  if (verifySession(presented)) return true;
+  const mcpToken = process.env.BOUNCER_MCP_TOKEN || '';
+  return Boolean(mcpToken) && timingSafeEqual(presented, mcpToken);
 }
 
 function authedDaemon(req) {
@@ -285,11 +301,66 @@ function validNick(nick) {
   return typeof nick === 'string' && NICK_RE.test(nick);
 }
 
+// irc formatting codes survive storage end to end (oz, dec 12, 2026:
+// full color everywhere — the ui renders them, the viewer shows art
+// properly colored). the set: \x02 bold, \x03 color, \x0f reset,
+// \x11 monospace, \x16 reverse, \x1d italic, \x1e strike, \x1f
+// underline. every other control byte is stripped — they have no
+// rendering meaning here and some (bell, backspace) are pure noise.
+// tab survives: it is alignment, same as leading spaces.
+function stripNonIrcControls(text) {
+  return text.replace(/[\x00-\x01\x04-\x08\x0a-\x0e\x10\x12-\x15\x17-\x1c\x7f]/g, '');
+}
+
+// plain-text form of a formatted string: codes gone, and a color
+// code's fg[,bg] digits gone with it — "\x0304,12hi" reads "hi",
+// never "04,12hi" (the digit leak). a bare \x03 resets and eats
+// nothing after it; digits are only eaten as 1-2 fg, then an
+// optional comma + 1-2 bg, exactly the grammar the ui parser uses,
+// so strip and render always agree on what was formatting.
+function stripIrcFormatting(text) {
+  if (typeof text !== 'string') return '';
+  return stripNonIrcControls(text)
+    .replace(/\x03(?:\d{1,2}(?:,\d{1,2})?)?/g, '')
+    .replace(/[\x02\x0f\x11\x16\x1d\x1e\x1f]/g, '');
+}
+
+// one message body, or null. formatting codes and leading spaces
+// are preserved (alignment is content in ansi art and in the
+// summary rows that stand in for it); trailing whitespace is not —
+// it aligns nothing. the cap counts visible chars, so a colored
+// message is not punished for its codes, but the raw length is
+// capped too so codes alone can't bloat kv. whitespace-only and
+// formatting-only bodies are empty, same as before.
 function cleanText(text) {
   if (typeof text !== 'string') return null;
-  const t = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim();
-  if (!t || t.length > MAX_TEXT) return null;
+  const t = stripNonIrcControls(text).replace(/\s+$/, '');
+  if (!t || t.length > MAX_TEXT_RAW) return null;
+  const visible = stripIrcFormatting(t);
+  if (!visible.trim() || visible.length > MAX_TEXT) return null;
   return t;
+}
+
+// the art block a collapsed burst carries: the original lines,
+// codes and leading spaces and blank lines intact, bounded so one
+// block can't flood kv (100 lines, 600 raw chars a line, 32k
+// total). anything malformed is dropped or truncated, never fatal
+// to the event carrying it — a summary row without its block still
+// reads fine, a rejected message does not. returns null when there
+// is no usable block at all.
+function normalizeArtLines(input) {
+  if (!Array.isArray(input)) return null;
+  const out = [];
+  let total = 0;
+  for (const raw of input) {
+    if (out.length >= MAX_ART_LINES || total >= MAX_ART_TOTAL) break;
+    if (typeof raw !== 'string') continue;
+    let line = stripNonIrcControls(raw).slice(0, MAX_ART_LINE);
+    if (total + line.length > MAX_ART_TOTAL) line = line.slice(0, MAX_ART_TOTAL - total);
+    total += line.length;
+    out.push(line);
+  }
+  return out.length ? out : null;
 }
 
 function newId() {
@@ -346,7 +417,7 @@ function normalizeEvent(ev) {
   const ts = normalizeTs(ev.ts);
   const id = typeof ev.id === 'string' && ev.id ? ev.id.slice(0, 64) : newId();
   if (SYSTEM_TYPES.has(type)) {
-    const raw = typeof ev.text === 'string' ? ev.text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim() : '';
+    const raw = typeof ev.text === 'string' ? stripNonIrcControls(ev.text).trim() : '';
     const target = typeof ev.target === 'string' ? ev.target.slice(0, 32) : '';
     let text;
     if (type === 'join') text = 'joined';
@@ -366,7 +437,23 @@ function normalizeEvent(ev) {
   // ui renders @nick the way a normal irc client does, even if the nick
   // is deopped later. anything but one role char is dropped, never stored.
   const prefix = typeof ev.prefix === 'string' && ev.prefix.length === 1 && '~&@%+'.includes(ev.prefix) ? ev.prefix : '';
-  return { id, ts, type, channel, nick, text, direction, prefix };
+  const msg = { id, ts, type, channel, nick, text, direction, prefix };
+  // ansi art: the daemon collapses a burst of art lines into one
+  // summary event carrying the original block in art_lines, so the
+  // ui can link the summary to an in-place viewer. validated and
+  // bounded here (see normalizeArtLines); a bad block is dropped,
+  // never a reason to reject the summary itself. is_art is a real
+  // boolean or it is derived from a usable block; burst_count is
+  // the daemon's count of collapsed lines, clamped to a sane bound.
+  const artLines = normalizeArtLines(ev.art_lines);
+  if (artLines) msg.art_lines = artLines;
+  if (typeof ev.is_art === 'boolean') msg.is_art = ev.is_art;
+  else if (artLines) msg.is_art = true;
+  const burst = Number(ev.burst_count);
+  if (Number.isFinite(burst) && burst > 0) {
+    msg.burst_count = Math.min(Math.floor(burst), MAX_BURST_COUNT);
+  }
+  return msg;
 }
 
 function statusOf(raw) {
@@ -388,12 +475,13 @@ function statusOf(raw) {
 }
 
 module.exports = {
-  MAX_HISTORY, MAX_TEXT, MAX_EVENTS_PER_INGEST, MAX_USERS_PER_CHANNEL, MAX_LINES_PER_SEND, SESSION_TTL_MS,
+  MAX_HISTORY, MAX_TEXT, MAX_TEXT_RAW, MAX_ART_LINES, MAX_ART_LINE, MAX_ART_TOTAL, MAX_BURST_COUNT,
+  MAX_EVENTS_PER_INGEST, MAX_USERS_PER_CHANNEL, MAX_LINES_PER_SEND, SESSION_TTL_MS,
   UI_CHANNELS_KEY, DEFAULT_CHANNEL,
   kv, kvPipeline, kvConfigured,
   sendJson, sendError, readJson, queryOf,
   timingSafeEqual, parseCookies, signSession, verifySession,
   sessionCookie, clearSessionCookie, isHttps,
   authedUi, authedDaemon, requireUi, requireDaemon, passcodeMatches,
-  normalizeChannel, normalizeConversation, isDm, channelKey, usersKey, validNick, cleanText, newId, normalizeEvent, normalizeUsers, normalizeTs, statusOf,
+  normalizeChannel, normalizeConversation, isDm, channelKey, usersKey, validNick, cleanText, stripIrcFormatting, normalizeArtLines, newId, normalizeEvent, normalizeUsers, normalizeTs, statusOf,
 };

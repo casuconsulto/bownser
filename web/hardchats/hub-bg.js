@@ -1,7 +1,8 @@
 // hub theme glue: loads the hub's own living-background scripts once
 // (the shared single-source-of-truth files, same origin — no external
 // loads) and runs the hub's measured glitch effects on headings.
-// called by app.js applyTheme('hub'); inert for every other theme.
+// called by appearance.js when data-theme becomes hub (selector
+// preview/apply/cancel + boot); inert for every other theme.
 // the layer elements (#glyphField, #matrixLayer, #vhsStatic, #pockets,
 // #scanSweep, #fx, .hub-pulse, .hub-edge, .hub-tracking) live in
 // index.html and are display:none unless [data-theme="hub"] (hub-bg.css).
