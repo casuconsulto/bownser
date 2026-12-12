@@ -64,6 +64,7 @@ backed by Vercel KV / Upstash Redis. See `web/README.md` for the setup
    - **Anti-Flood Rate Limiter:** Strictly paces commands according to `IRC_SEND_DELAY_MS` (default `700ms`) to avoid IRC `Excess Flood` server disconnects.
    - **Command Injection Prevention:** Strips null bytes, splits multi-line messages safely across distinct protocol lines, and prevents CRLF header injection.
    - **Acknowledgment & Echo:** Calls `POST ${BOUNCER_API_BASE}/ack` with sent IDs and mirrors confirmed sent messages back into the ingest buffer/log for optimistic UI synchronization.
+   - **Slash Commands (consumed by the daemon, never sent as chat):** `/np [true]` sends the la.playa now-playing line. `/ai <prompt>` relays the prompt via bidipoqo (`POST ${BIDIPOQO_API_BASE}/submit-machine`) to a tacitus worker, which reports back in the same conversation (`ai task: <prompt>`, a 1-2s pause, then the result); a bare `/ai` is consumed silently, and a failed submit is logged only. See `bouncer/ai_command.py`.
 
 4. **Cold Log Archival:**
    - Appends all events locally to daily NDJSON files (`logs/irc-YYYY-MM-DD.ndjson`).
@@ -92,6 +93,8 @@ Settings can be specified via environment variables or a `.env` file in the work
 | `IRC_CHANNELS` | `#test` | Comma-separated list of channels |
 | `BOUNCER_API_BASE` | `https://casuconsulto.click/api/bouncer` | Vercel API endpoint |
 | `BOUNCER_API_TOKEN` | `""` | Shared Bearer token for authentication |
+| `BIDIPOQO_API_BASE` | `https://api.casuconsulto.click/bidipoqo/api/bidipoqo` | bidipoqo API base for the `/ai` command |
+| `BIDIPOQO_SUBMIT_TOKEN` | `None` | Bearer token for bidipoqo machine submit (`/ai`); unset = `/ai` consumed + logged only |
 | `INGEST_FLUSH_MS` | `300` | Inbound batch flush interval (ms) |
 | `OUTBOX_POLL_MS` | `1500` | Outbox polling interval (ms) |
 | `MAX_HISTORY_PER_CHAN` | `500` | Ingest history ceiling per channel |
