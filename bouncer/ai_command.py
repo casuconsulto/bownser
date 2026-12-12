@@ -3,11 +3,17 @@
 
 oz types ``/ai <prompt>`` in hardchats; the daemon intercepts it in the
 outbox poll loop (it never reaches IRC as chat) and submits a freeform
-job to bidipoqo's machine endpoint. The worker only *answers*: the
-payload is a plain request asking it to take care of the prompt and put
-the final answer in its result ``details.answer`` (and ``summary``).
-The daemon then polls ``GET {base}/status?id=<job>`` with the same
-machine bearer and posts the result to the originating channel itself:
+job to bidipoqo's machine endpoint. The payload is just the plain
+request: bidipoqo chaining is native now (dec 11 2026), so the return
+contract (answer / needs / done) lives in the worker prompt, not in
+templating here, and a worker that hits something it cannot do itself
+returns a needs block that bidipoqo routes to the main agent, who does
+it and submits the continuation. The daemon stays dumb: it declares
+``chain: {turn_cap: 3}`` on submit, polls
+``GET {base}/status?id=<original job>`` with the same machine bearer,
+keys off ``chain_state`` (working / waiting-on-needs keep polling and
+post nothing; done posts the answer; failed posts the error), and
+posts the settled result to the originating channel itself:
 first ``ai task: <prompt> -- tacitus``, a 2s pause, then the answer
 split into IRC-sized lines, each ending `` -- tacitus`` (oz's rule for
 anything tacitus sends; the daemon sends raw IRC, so it appends the
@@ -17,12 +23,14 @@ Why not have the worker post? It was tried (twice, dec 12 2026): the
 worker safety layer refused payloads instructing it to send IRC
 messages as oz -- once at payload check, once at tool-result check,
 and no message was sent either time. Answer-only payloads carry no
-send instructions at all; the one helper the payload still mentions is
-the read-only ``bouncer_history`` for recent-conversation context.
+send instructions at all, and no return-contract templating either --
+that is native to bidipoqo's worker prompt now.
 
 Failure is reported in channel, same shape (echo line, pause, failure
-line): a failed submit, an error/needs job result, a poll that keeps
-failing over HTTP, or a ~10 minute timeout. A bare ``/ai`` (empty
+line): a failed submit, a failed chain (the status error names the
+stall: turn cap, deadline, worker error), a poll that keeps failing
+over HTTP, or the daemon's own wait expiring. An intermediate needs
+turn is never terminal here. A bare ``/ai`` (empty
 prompt) is still consumed silently and logged. The outbox item is
 acked right after submit; polling runs as a separate task.
 
@@ -31,7 +39,8 @@ https://api.casuconsulto.click/bidipoqo/api/bidipoqo) and
 BIDIPOQO_SUBMIT_TOKEN (machine bearer for POST {base}/submit-machine
 and GET {base}/status, the same token the tasks-api dispatch uses;
 submit text cap 20000 chars server-side; submissions declare
-origin "hardchats" for bidipoqo source attribution).
+origin "hardchats" for bidipoqo source attribution and
+chain {turn_cap: 3} for native chaining).
 """
 
 import asyncio
@@ -56,6 +65,13 @@ DEFAULT_BIDIPOQO_API_BASE = "https://api.casuconsulto.click/bidipoqo/api/bidipoq
 # absent would read "unknown". hardchats /ai jobs are ours: "hardchats".
 BIDIPOQO_ORIGIN = "hardchats"
 
+# native chaining (dec 11 2026): /ai jobs may chain up to 3 turns --
+# worker turn, a main-agent needs turn, verification/completion. the
+# server enforces the cap and its own chain deadline (3600s default);
+# a needs return at the cap or past the deadline reads chain_state
+# "failed" with the stall named in the status error.
+BIDIPOQO_CHAIN_TURN_CAP = 3
+
 # server-side cap on POST /submit-machine text
 MAX_SUBMIT_TEXT = 20000
 
@@ -68,10 +84,15 @@ MAX_ECHO_PROMPT = 400
 MAX_ANSWER_LINE = 450
 TAG = " -- tacitus"
 
-# status polling: every ~5s, give up after ~10 minutes. consecutive
-# fetch failures (http or network) tolerated before reporting failure.
+# status polling: every ~5s. the wait must outlast a legit chain: the
+# server-side chain deadline defaults to 3600s, so the daemon waits
+# 3900s (65 minutes) -- long enough for the server to declare the
+# chain failed (with the stall named) before the daemon gives up on
+# its own, short enough to never hang forever. each /ai poll is its
+# own asyncio task, so a long wait blocks nothing. consecutive fetch
+# failures (http or network) tolerated before reporting failure.
 POLL_INTERVAL_SEC = 5.0
-POLL_TIMEOUT_SEC = 600.0
+POLL_TIMEOUT_SEC = 3900.0
 POLL_MAX_CONSECUTIVE_ERRORS = 3
 STATUS_FETCH_TIMEOUT_SEC = 15.0
 
@@ -115,25 +136,23 @@ def echo_line(prompt: str) -> str:
 
 
 def build_ai_payload(channel: str, prompt: str) -> str:
-    """Build the fixed bidipoqo freeform payload for one /ai request.
+    """Build the bidipoqo freeform payload for one /ai request.
 
-    A plain request, deliberately: no send instructions, no mention of
-    any send helper -- the worker only answers, in details.answer (and
-    summary), and the daemon posts it. Channel and prompt are data.
-    Recent channel context is NOT embedded: the daemon keeps no message
-    history (channel_state is membership-only, the ingest buffer flushes
-    in ~300ms), so the worker is told it may read it via the read-only
-    bouncer_history helper when the request needs it.
+    Just the plain request. No return-contract templating
+    (details.answer / done / needs): chaining is native to bidipoqo
+    and that contract lives in the worker prompt. No send
+    instructions either -- payloads instructing the worker to post as
+    oz were refused by its safety layer (dec 11 2026); the daemon
+    posts the settled answer itself. Channel context is not embedded
+    (the daemon keeps no message history); the channel argument is
+    kept for the caller's shape and future use.
     """
-    target = (channel or "").strip()
     payload = f"""oz has a question/request:
 
 {prompt}
 
-please take care of it (look things up if you need to) and put your
-final answer in your result details.answer, and also in summary.
-keep the answer short, plain text, no markdown. if you cannot do
-it, say so in details.answer.
+please take care of it (look things up if you need to). keep the
+answer short, plain text, no markdown.
 """
     if len(payload) > MAX_SUBMIT_TEXT:
         # prompt is the only unbounded part; truncate it, keep the ask.
@@ -153,7 +172,13 @@ def _sync_submit(
     already have the job). The token is never logged.
     """
     url = api_base.rstrip("/") + "/submit-machine"
-    body = json.dumps({"text": text, "origin": BIDIPOQO_ORIGIN}).encode("utf-8")
+    body = json.dumps(
+        {
+            "text": text,
+            "origin": BIDIPOQO_ORIGIN,
+            "chain": {"turn_cap": BIDIPOQO_CHAIN_TURN_CAP},
+        }
+    ).encode("utf-8")
     for attempt in (1, 2):
         req = urllib.request.Request(
             url,
@@ -205,15 +230,20 @@ async def submit_ai_task(
 # ------------------------------------------------------------- poll + post
 
 
-def extract_answer(result) -> Optional[str]:
-    """The answer text from a worker result dict, or None.
+def extract_answer(payload) -> Optional[str]:
+    """The answer text from a status payload (or a bare result), or None.
 
-    The contract the payload asks for: details.answer first, summary
-    as the fallback (the payload asks for the answer in both). Empty
-    or non-string values do not count.
+    Native chaining shape first: a done chain carries the final answer
+    at the status top level (``answer``). Legacy fallback, harmless to
+    keep: the result's details.answer, then its summary. Empty or
+    non-string values do not count.
     """
-    if not isinstance(result, dict):
+    if not isinstance(payload, dict):
         return None
+    answer = payload.get("answer")
+    if isinstance(answer, str) and answer.strip():
+        return answer.strip()
+    result = payload.get("result") if isinstance(payload.get("result"), dict) else payload
     details = result.get("details")
     if isinstance(details, dict):
         answer = details.get("answer")
@@ -225,17 +255,21 @@ def extract_answer(result) -> Optional[str]:
     return None
 
 
-def _failure_text(status_value: str, result) -> str:
-    """One-line-ish failure report for an error/needs/other job result.
+def _failure_text(payload) -> str:
+    """One-line-ish failure report for a failed chain.
 
-    Carries the worker's own summary when there is one (e.g. a safety
-    refusal), so oz sees why, not just that.
+    Surfaces the status error first -- on a failed chain it names the
+    stall (turn cap, deadline, the worker turn's own summary) -- then
+    any answer-shaped text, so oz sees why, not just that.
     """
-    detail = extract_answer(result)
-    if status_value == "needs":
-        base = "couldn't finish that one in one go (the worker asked for a follow-up turn)"
-    else:
-        base = f"couldn't do that one (job {status_value or 'failed'})"
+    base = "couldn't do that one"
+    detail = None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, str) and error.strip():
+            detail = error.strip()
+    if detail is None:
+        detail = extract_answer(payload)
     if detail:
         flat = " ".join(detail.split())
         if flat.lower() not in base.lower():
@@ -293,11 +327,15 @@ async def poll_ai_answer(
 ) -> str:
     """Poll job status until it settles; return the text to post.
 
-    Always returns a string: the extracted answer on status ok, else a
-    failure line (error/needs result, repeated http/network failure,
-    or timeout). "pending" keeps polling; "needs" is terminal here --
-    the chain wants another turn the daemon cannot drive, so oz gets
-    the failure line instead of silence.
+    Always returns a string: the extracted answer once the chain is
+    done, else a failure line (failed chain with its error surfaced,
+    repeated http/network failure, or the daemon wait expiring).
+    Keys off ``chain_state``, not the legacy status: "working" and
+    "waiting-on-needs" keep polling and post nothing -- an
+    intermediate needs turn is bidipoqo routing work to the main
+    agent, never a terminal state for the daemon. A payload without
+    chain_state (pre-chaining server) falls back to the legacy
+    status, with "needs" still never terminal.
     """
     if not token:
         return "couldn't check on that task: BIDIPOQO_SUBMIT_TOKEN is not configured"
@@ -324,14 +362,34 @@ async def poll_ai_answer(
                 return f"couldn't check on that task (status poll failed: {error})"
         else:
             consecutive_errors = 0
-            status_value = str(payload.get("status") or "")
-            if status_value == "ok":
-                answer = extract_answer(payload.get("result"))
+            chain_state = str(payload.get("chain_state") or "")
+            if chain_state == "done":
+                answer = extract_answer(payload)
                 if answer:
                     return answer
                 return "that task finished but came back with no answer"
-            if status_value != "pending":
-                return _failure_text(status_value, payload.get("result"))
+            if chain_state == "failed":
+                return _failure_text(payload)
+            if chain_state in ("working", "waiting-on-needs"):
+                pass  # chain still moving; post nothing, keep polling
+            elif not chain_state:
+                # legacy fallback (no chain_state): ok settles, error
+                # fails, pending/needs keep polling -- needs is an
+                # intermediate turn, never terminal.
+                status_value = str(payload.get("status") or "")
+                if status_value == "ok":
+                    answer = extract_answer(payload)
+                    if answer:
+                        return answer
+                    return "that task finished but came back with no answer"
+                if status_value not in ("pending", "needs"):
+                    return _failure_text(payload)
+            else:
+                logger.warning(
+                    "ai: unknown chain_state %r for %s, still polling",
+                    chain_state,
+                    job_id,
+                )
         remaining = deadline - monotonic()
         if remaining <= 0:
             minutes = max(1, round(timeout_sec / 60))

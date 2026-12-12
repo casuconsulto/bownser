@@ -62,16 +62,20 @@ class TestEchoLine(unittest.TestCase):
 
 
 class TestBuildPayload(unittest.TestCase):
-    def test_plain_request_answer_only_no_send_instructions(self):
+    def test_plain_request_no_contract_no_send_instructions(self):
         payload = build_ai_payload("#tcpdirect", "summarize the last hour")
-        # minimal plain request: just the prompt and the answer contract.
+        # just the plain request. no return-contract templating
+        # (details.answer / done / needs): chaining is native to
+        # bidipoqo and that contract lives in the worker prompt.
         # templates mentioning the bouncer helper / posting to a channel
         # were refused by the worker payload safety check (dec 11).
         self.assertIn("summarize the last hour", payload)
         self.assertIn("please take care of it", payload)
-        self.assertIn("details.answer", payload)
-        self.assertIn("also in summary", payload)
-        self.assertIn("if you cannot do", payload)
+        self.assertIn("short, plain text, no markdown", payload)
+        self.assertNotIn("details.answer", payload)
+        self.assertNotIn("also in summary", payload)
+        self.assertNotIn("done", payload)
+        self.assertNotIn("needs", payload)
         self.assertNotIn("bouncer_history", payload)
         self.assertNotIn("#tcpdirect", payload)
         self.assertNotIn("bouncer_send", payload)
@@ -82,11 +86,24 @@ class TestBuildPayload(unittest.TestCase):
     def test_payload_capped_at_submit_limit(self):
         payload = build_ai_payload("#chan", "x" * 50000)
         self.assertLessEqual(len(payload), MAX_SUBMIT_TEXT)
-        self.assertIn("details.answer", payload)
+        self.assertIn("please take care of it", payload)
+        self.assertNotIn("details.answer", payload)
         self.assertNotIn("bouncer_send", payload)
 
 
 class TestExtractAnswer(unittest.TestCase):
+    def test_status_top_level_answer_wins(self):
+        # native chaining shape: done chain carries answer at top level
+        payload = {
+            "chain_state": "done",
+            "answer": "final chained answer",
+            "result": {"summary": "short", "details": {"answer": "older"}},
+        }
+        self.assertEqual(extract_answer(payload), "final chained answer")
+        # empty top-level falls through to the legacy result shape
+        payload["answer"] = "  "
+        self.assertEqual(extract_answer(payload), "older")
+
     def test_details_answer_wins_over_summary(self):
         result = {"summary": "short", "details": {"answer": "the real answer"}}
         self.assertEqual(extract_answer(result), "the real answer")
@@ -188,6 +205,8 @@ class TestSubmit(unittest.IsolatedAsyncioTestCase):
         self.assertIn("do a thing", seen["body"]["text"])
         self.assertNotIn("bouncer_send", seen["body"]["text"])
         self.assertEqual(seen["body"]["origin"], "hardchats")
+        self.assertEqual(seen["body"]["chain"], {"turn_cap": 3})
+        self.assertNotIn("details.answer", seen["body"]["text"])
 
     async def test_no_token_no_http(self):
         with patch("bouncer.ai_command.urllib.request.urlopen") as urlopen:
@@ -253,15 +272,19 @@ async def _no_sleep(_seconds):
 
 
 class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
-    async def test_pending_then_ok_extracts_details_answer(self):
+    async def test_working_then_done_extracts_top_level_answer(self):
         fetch = _scripted_fetch(
             [
-                ({"ok": True, "status": "pending", "result": None}, None),
-                ({"ok": True, "status": "pending", "result": None}, None),
+                ({"ok": True, "status": "pending", "chain_state": "working",
+                  "answer": None, "result": None}, None),
+                ({"ok": True, "status": "pending", "chain_state": "working",
+                  "answer": None, "result": None}, None),
                 (
                     {
                         "ok": True,
                         "status": "ok",
+                        "chain_state": "done",
+                        "answer": "answer text",
                         "result": {
                             "status": "ok",
                             "summary": "summary text",
@@ -289,9 +312,10 @@ class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(fetch.calls), 3)
         self.assertEqual(sleeps, [5.0, 5.0])
 
-    async def test_ok_summary_fallback_and_no_answer(self):
+    async def test_done_legacy_fallback_and_no_answer(self):
         fetch = _scripted_fetch(
-            [({"ok": True, "status": "ok", "result": {"summary": "only summary"}}, None)]
+            [({"ok": True, "status": "ok", "chain_state": "done",
+               "answer": None, "result": {"summary": "only summary"}}, None)]
         )
         answer = await poll_ai_answer(
             "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
@@ -299,25 +323,26 @@ class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer, "only summary")
 
         fetch = _scripted_fetch(
-            [({"ok": True, "status": "ok", "result": {"status": "ok"}}, None)]
+            [({"ok": True, "status": "ok", "chain_state": "done",
+               "answer": None, "result": {"status": "ok"}}, None)]
         )
         answer = await poll_ai_answer(
             "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
         )
         self.assertIn("no answer", answer)
 
-    async def test_error_result_is_failure_text_with_summary(self):
+    async def test_failed_chain_surfaces_error(self):
         fetch = _scripted_fetch(
             [
                 (
                     {
                         "ok": True,
                         "status": "error",
-                        "result": {
-                            "status": "error",
-                            "summary": "safety check refused",
-                            "details": {},
-                        },
+                        "chain_state": "failed",
+                        "answer": None,
+                        "error": "chain stalled: turn cap 3 reached with needs outstanding",
+                        "result": {"status": "ok", "summary": "needs delivery",
+                                   "details": {"done": False}},
                     },
                     None,
                 )
@@ -327,30 +352,54 @@ class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
             "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
         )
         self.assertIn("couldn't do that one", answer)
-        self.assertIn("safety check refused", answer)
+        self.assertIn("turn cap 3", answer)
+        self.assertEqual(len(fetch.calls), 1)
 
-    async def test_needs_result_is_terminal_failure(self):
+    async def test_waiting_on_needs_keeps_polling_until_done(self):
+        # the chained shape: working -> waiting-on-needs (legacy status
+        # "needs") -> working (continuation) -> done. nothing settles
+        # until done; the answer is the final turn's.
         fetch = _scripted_fetch(
             [
-                (
-                    {
-                        "ok": True,
-                        "status": "needs",
-                        "result": {
-                            "status": "ok",
-                            "summary": "needs a follow-up",
-                            "details": {"done": False},
-                        },
-                    },
-                    None,
-                )
+                ({"ok": True, "status": "pending", "chain_state": "working",
+                  "answer": None, "result": None}, None),
+                ({"ok": True, "status": "needs",
+                  "chain_state": "waiting-on-needs", "answer": None,
+                  "needs": {"deliver": {"chat": "bidipoqo", "message": "hi"}},
+                  "proof": "message appears in chat",
+                  "result": {"status": "ok", "summary": "needs delivery",
+                             "details": {"done": False}}}, None),
+                ({"ok": True, "status": "needs", "chain_state": "working",
+                  "answer": None, "result": None}, None),
+                ({"ok": True, "status": "ok", "chain_state": "done",
+                  "answer": "sent and verified",
+                  "result": {"status": "ok", "summary": "done",
+                             "details": {"done": True,
+                                         "answer": "sent and verified"}}}, None),
             ]
         )
         answer = await poll_ai_answer(
             "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
         )
-        self.assertIn("couldn't finish", answer)
-        self.assertEqual(len(fetch.calls), 1)
+        self.assertEqual(answer, "sent and verified")
+        self.assertEqual(len(fetch.calls), 4)
+
+    async def test_legacy_status_without_chain_state(self):
+        # pre-chaining payload shape: ok settles via result extraction,
+        # needs is still never terminal.
+        fetch = _scripted_fetch(
+            [
+                ({"ok": True, "status": "needs",
+                  "result": {"details": {"done": False}}}, None),
+                ({"ok": True, "status": "ok",
+                  "result": {"details": {"answer": "legacy answer"}}}, None),
+            ]
+        )
+        answer = await poll_ai_answer(
+            "https://api.example", "sekrit", "bp-1", fetch=fetch, sleep=_no_sleep
+        )
+        self.assertEqual(answer, "legacy answer")
+        self.assertEqual(len(fetch.calls), 2)
 
     async def test_http_failures_retried_then_failure_text(self):
         fetch = _scripted_fetch([(None, "HTTP 502 bad gateway")])
@@ -374,6 +423,8 @@ class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
                     {
                         "ok": True,
                         "status": "ok",
+                        "chain_state": "done",
+                        "answer": "recovered",
                         "result": {"details": {"answer": "recovered"}},
                     },
                     None,
@@ -392,7 +443,8 @@ class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
             clock[0] += seconds
 
         fetch = _scripted_fetch(
-            [({"ok": True, "status": "pending", "result": None}, None)]
+            [({"ok": True, "status": "pending", "chain_state": "working",
+               "result": None}, None)]
         )
         answer = await poll_ai_answer(
             "https://api.example",
@@ -418,6 +470,8 @@ class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
                     "ok": True,
                     "id": "bp-20261212-011511-dac5e4",
                     "status": "ok",
+                    "chain_state": "done",
+                    "answer": "via http",
                     "result": {"details": {"answer": "via http"}},
                 }
             )
