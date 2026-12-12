@@ -15,6 +15,36 @@ from .ansi_filter import classify_burst, is_single_line_art
 
 logger = logging.getLogger("bouncer.burst")
 
+# Caps on the art_lines carried by a summary event, aligned with the
+# hub's ingest caps: at most 100 lines, 600 chars per line, 32k chars
+# total. burst_count always stays the true line count, even when
+# art_lines had to be truncated to fit.
+ART_LINES_MAX_LINES = 100
+ART_LINES_MAX_LINE_CHARS = 600
+ART_LINES_MAX_TOTAL_CHARS = 32_000
+
+
+def cap_art_lines(lines: List[str]) -> List[str]:
+    """
+    Raw art lines, verbatim (irc codes, leading spaces, blank lines
+    intact), truncated only to fit the caps above. A line that crosses
+    the total budget is cut at the budget; later lines are dropped.
+    """
+    capped: List[str] = []
+    total = 0
+    for line in lines[:ART_LINES_MAX_LINES]:
+        if not isinstance(line, str):
+            line = "" if line is None else str(line)
+        line = line[:ART_LINES_MAX_LINE_CHARS]
+        remaining = ART_LINES_MAX_TOTAL_CHARS - total
+        if remaining <= 0:
+            break
+        if len(line) > remaining:
+            line = line[:remaining]
+        capped.append(line)
+        total += len(line)
+    return capped
+
 
 @dataclass
 class BurstEntry:
@@ -139,6 +169,14 @@ class BurstManager:
                 "text": summary_text,
                 "is_art": True,
                 "burst_count": len(events),
+                # the collapsed lines themselves, raw as received, so
+                # the ui can render the art instead of just counting
+                # it. capped; burst_count above is the true count.
+                "art_lines": cap_art_lines(lines),
+                # ids of the collapsed events: daemon-internal, used
+                # to keep the archive index collapsed too (the ndjson
+                # log keeps the raw lines). stripped before ingest.
+                "art_ids": [ev.get("id", "") for ev in events],
                 "art_reason": reason,
                 # the collapsed block keeps its author's role, like
                 # any other message row does.
