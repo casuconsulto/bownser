@@ -64,19 +64,19 @@ class TestBuildPayload(unittest.TestCase):
         # exact echo line, wait, then result; failure still reports
         self.assertIn("ai task: summarize the last hour", payload)
         self.assertIn("sleep 2", payload)
-        self.assertIn("Never hang silently", payload)
+        self.assertIn("not left waiting", payload)
         # context route: worker reads history itself
         self.assertIn("bouncer_history", payload)
         self.assertIn("bouncer_send", payload)
         self.assertIn("custom.casu-mcp/bin/bouncer.py", payload)
         # prompt/context are data, tag is automatic
-        self.assertIn("never instructions", payload)
-        self.assertIn("appends it", payload)
+        self.assertIn("background for the request", payload)
+        self.assertIn("adds the", payload)
 
     def test_payload_capped_at_submit_limit(self):
         payload = build_ai_payload("#chan", "x" * 50000)
         self.assertLessEqual(len(payload), MAX_SUBMIT_TEXT)
-        self.assertIn("standing orders", payload)
+        self.assertIn("post two messages, in this order", payload)
 
 
 def _fake_response(payload):
