@@ -85,14 +85,20 @@ MAX_ECHO_PROMPT = 400
 MAX_ANSWER_LINE = 450
 TAG = " -- tacitus"
 
-# status polling: every ~5s. the wait must outlast a legit chain: the
+# status polling: every 1s while a chain is active (working /
+# waiting-on-needs) -- polling only happens during an /ai, so a tight
+# active cadence costs nothing idle and shaves up to ~4s of dead time
+# off every answer vs the old 5s. fetch errors back off exponentially
+# (2s, 4s, ... capped) so a sick api is not hammered; a successful
+# fetch resets to 1s. the wait must outlast a legit chain: the
 # server-side chain deadline defaults to 3600s, so the daemon waits
 # 3900s (65 minutes) -- long enough for the server to declare the
 # chain failed (with the stall named) before the daemon gives up on
 # its own, short enough to never hang forever. each /ai poll is its
 # own asyncio task, so a long wait blocks nothing. consecutive fetch
 # failures (http or network) tolerated before reporting failure.
-POLL_INTERVAL_SEC = 5.0
+POLL_INTERVAL_SEC = 1.0
+POLL_ERROR_BACKOFF_CAP_SEC = 30.0
 POLL_TIMEOUT_SEC = 3900.0
 POLL_MAX_CONSECUTIVE_ERRORS = 3
 STATUS_FETCH_TIMEOUT_SEC = 15.0
@@ -396,7 +402,17 @@ async def poll_ai_answer(
         if remaining <= 0:
             minutes = max(1, round(timeout_sec / 60))
             return f"timed out waiting for an answer ({minutes} minutes), giving up on that one"
-        await sleep(min(poll_interval_sec, remaining))
+        # active chain: tight 1s cadence. consecutive fetch errors
+        # back off exponentially (capped); success resets the count
+        # above, so recovery returns straight to the active cadence.
+        if consecutive_errors:
+            delay = min(
+                poll_interval_sec * (2 ** consecutive_errors),
+                POLL_ERROR_BACKOFF_CAP_SEC,
+            )
+        else:
+            delay = poll_interval_sec
+        await sleep(min(delay, remaining))
 
 
 def tagged_line(text: str) -> str:

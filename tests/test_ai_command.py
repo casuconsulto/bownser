@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from bouncer.ai_command import (
     MAX_ANSWER_LINE,
+    POLL_INTERVAL_SEC,
     MAX_SUBMIT_TEXT,
     build_ai_payload,
     echo_line,
@@ -414,6 +415,37 @@ class TestPollAiAnswer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("couldn't check on that task", answer)
         self.assertIn("HTTP 502", answer)
         self.assertEqual(len(fetch.calls), 3)
+
+    async def test_active_poll_1s_and_error_backoff(self):
+        # active chain polls every 1s; consecutive fetch errors back
+        # off exponentially (2s, 4s) and a success resets to 1s.
+        self.assertEqual(POLL_INTERVAL_SEC, 1.0)
+        fetch = _scripted_fetch(
+            [
+                (None, "network error: boom"),
+                (None, "network error: boom"),
+                ({"ok": True, "status": "pending",
+                  "chain_state": "working", "answer": None}, None),
+                ({"ok": True, "status": "ok", "chain_state": "done",
+                  "answer": "fast",
+                  "result": {"details": {"answer": "fast"}}}, None),
+            ]
+        )
+        sleeps = []
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
+
+        answer = await poll_ai_answer(
+            "https://api.example",
+            "sekrit",
+            "bp-1",
+            max_consecutive_errors=5,
+            fetch=fetch,
+            sleep=fake_sleep,
+        )
+        self.assertEqual(answer, "fast")
+        self.assertEqual(sleeps, [2.0, 4.0, 1.0])
 
     async def test_transient_failure_recovers(self):
         fetch = _scripted_fetch(
