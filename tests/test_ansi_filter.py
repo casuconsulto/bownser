@@ -67,6 +67,39 @@ class TestAnsiFilter(unittest.TestCase):
         self.assertFalse(is_art)
         self.assertEqual(reason, "normal_text")
 
+    def test_classify_burst_figlet_art(self):
+        # Plain-ascii figlet banner (letters/digits as ink) that
+        # sailed through burst detection in #tcpdirect, dec 12 2026.
+        figlet = [
+            "cuuu....uK",
+            "888888888",
+            '8*888**"',
+            "> .....",
+            'Lz" ^888Nu',
+            "F '8888k",
+            ".. 88888>",
+            "@888L 88888",
+            "'8888F 8888F",
+            '8F" d888"',
+            '^"===* "`',
+        ]
+        is_art, reason, conf = classify_burst(figlet)
+        self.assertTrue(is_art)
+        self.assertEqual(reason, "figlet_art")
+
+    def test_classify_burst_rapid_chat_not_figlet(self):
+        chat = [
+            "hey did you see the game last night",
+            "yeah it was wild honestly",
+            "the ending especially, unreal",
+            "we should watch the next one together",
+            "for sure, your place or mine",
+            "mine, i will grab snacks on the way",
+        ]
+        is_art, reason, conf = classify_burst(chat)
+        self.assertFalse(is_art)
+        self.assertEqual(reason, "normal_text")
+
 
 if __name__ == "__main__":
     unittest.main()

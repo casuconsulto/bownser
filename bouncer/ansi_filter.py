@@ -19,6 +19,13 @@ MIRC_CTRL = re.compile(r"[\x02\x0F\x16\x1D\x1F]")
 # Repeated punctuation / drawing symbols (e.g. "----------", "======", "//////", ".......")
 REPEATED_SYM = re.compile(r"([^\w\s])\1{4,}")
 
+# Any run of the same character (figlet ink: "888", "uuu", "===")
+CHAR_RUN = re.compile(r"(.)\1{2,}")
+
+# A token that reads like a word: letters only, with a vowel
+WORDLIKE = re.compile(r"^[A-Za-z]{3,}$")
+VOWEL = re.compile(r"[aeiouAEIOU]")
+
 # Non-printable control characters
 UNPRINTABLE = re.compile(r"[\x00-\x1F\x7F]")
 
@@ -136,6 +143,35 @@ def classify_burst(lines: List[str]) -> Tuple[bool, str, float]:
     # Rule 4: Low overall alphanumeric ratio (ASCII art figures/diagrams)
     if total_lines >= 3 and overall_alpha_ratio < 0.25:
         return (True, "ascii_art", 0.85)
+
+    # Rule 6: Figlet-shaped burst. Figlet/toilet fonts draw with
+    # letters and digits as ink, so alphanumeric ratio is high and
+    # rules 1-4 all miss (oz, dec 12 2026: a plain-ascii banner
+    # sailed straight through). The shape gives it away instead:
+    # many lines of similar width, nearly every line carrying a
+    # character run, and almost no token that reads like a word.
+    if non_empty >= 5:
+        widths = []
+        run_lines = 0
+        tokens = 0
+        wordlike = 0
+        for line in lines:
+            clean = strip_irc(str(line)).rstrip()
+            if not clean.strip():
+                continue
+            widths.append(len(clean))
+            if CHAR_RUN.search(clean):
+                run_lines += 1
+            for tok in clean.split():
+                tokens += 1
+                if WORDLIKE.match(tok) and VOWEL.search(tok):
+                    wordlike += 1
+        if (widths and max(widths) <= 80
+                and (max(widths) - min(widths))
+                    <= max(6, 0.5 * max(widths))
+                and run_lines / non_empty >= 0.6
+                and tokens > 0 and wordlike / tokens < 0.2):
+            return (True, "figlet_art", 0.85)
 
     # Rule 5: 2-line burst with high art concentration
     if total_lines == 2 and (art_line_count == 2 or avg_blocks >= 2.0 or avg_colors >= 4.0):
