@@ -4,6 +4,7 @@ history/search queries, KV secondary dedup, auth rejection."""
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -178,9 +179,148 @@ class TestQueries(ArchiveTestCase):
         self.assertEqual((h["oldest_ts"], h["newest_ts"]), (1000.0, 2001.0))
 
 
+ART_LINES = [
+    "\x0304,01  ██████╗  ",
+    "\x02  ██╔══██╗ secretword\x0f",
+    "",
+    "   ╚██████╔╝   ",
+]
+
+
+def art_summary(**kw):
+    d = ev(
+        "art", 3000.0, nick="art_bot",
+        text="[ansi art block: 4 lines from art_bot]",
+        is_art=True, burst_count=4, art_lines=list(ART_LINES),
+        art_ids=["id-raw-0", "id-raw-1", "id-raw-2", "id-raw-3"],
+    )
+    d["id"] = "art-id-raw-0-4"
+    d.update(kw)
+    return d
+
+
+class TestArtSummaries(ArchiveTestCase):
+    def test_ndjson_import_collapses_and_returns_art_lines(self):
+        raw = [
+            dict(ev(f"raw-{i}", 3000.0 + i * 0.1, nick="art_bot", text=line),
+                 id=f"id-raw-{i}")
+            for i, line in enumerate(ART_LINES)
+        ]
+        path = self.write_ndjson(
+            "irc-2026-12-04.ndjson",
+            [ev(1, 2999.0, text="before")] + raw + [art_summary(),
+                                                    ev(2, 3001.0, text="after")],
+        )
+        stats = archive_index.import_file(self.conn, path, use_offset=False)
+        self.assertEqual(stats["inserted"], 7)
+        # history: raw flood collapsed to the summary, verbatim lines
+        out = archive_index.history(self.conn, "#tcpdirect")
+        self.assertEqual([m["text"] for m in out["messages"]],
+                         ["before", "[ansi art block: 4 lines from art_bot]",
+                          "after"])
+        summary = out["messages"][1]
+        self.assertTrue(summary["is_art"])
+        self.assertEqual(summary["burst_count"], 4)
+        self.assertEqual(summary["art_lines"], ART_LINES)
+        self.assertIsNone(out["messages"][0]["art_lines"])
+        self.assertFalse(out["messages"][0]["is_art"])
+        # re-import from offset 0 re-collapses, flood does not return
+        archive_index.import_file(self.conn, path, use_offset=False)
+        out = archive_index.history(self.conn, "#tcpdirect")
+        self.assertEqual(len(out["messages"]), 3)
+        # search: summary text as before, and words inside the art
+        by_summary = archive_index.search(self.conn, "ansi art block")
+        self.assertEqual([m["id"] for m in by_summary["results"]],
+                         ["art-id-raw-0-4"])
+        self.assertEqual(by_summary["results"][0]["art_lines"], ART_LINES)
+        by_art = archive_index.search(self.conn, "secretword")
+        self.assertEqual([m["id"] for m in by_art["results"]],
+                         ["art-id-raw-0-4"])
+        self.assertEqual(
+            archive_index.search(self.conn, "secretword",
+                                 channel="#elsewhere")["results"], [])
+
+    def test_old_summary_without_art_lines_degrades_to_null(self):
+        old = art_summary()
+        del old["art_lines"], old["art_ids"]
+        archive_index.insert_events(self.conn, [old, ev(1, 3001.0)])
+        self.conn.commit()
+        out = archive_index.history(self.conn, "#tcpdirect")
+        self.assertTrue(out["messages"][0]["is_art"])
+        self.assertEqual(out["messages"][0]["burst_count"], 4)
+        self.assertIsNone(out["messages"][0]["art_lines"])
+        found = archive_index.search(self.conn, "ansi art block")
+        self.assertIsNone(found["results"][0]["art_lines"])
+
+    def test_import_caps_oversized_art_lines(self):
+        big = art_summary(art_lines=["█" * 700] * 150, burst_count=150,
+                          text="[ansi art block: 150 lines from art_bot]")
+        del big["art_ids"]
+        archive_index.insert_events(self.conn, [big])
+        self.conn.commit()
+        lines = archive_index.history(
+            self.conn, "#tcpdirect")["messages"][0]["art_lines"]
+        self.assertLessEqual(len(lines), 100)
+        self.assertTrue(all(len(l) <= 600 for l in lines))
+        self.assertLessEqual(sum(len(l) for l in lines), 32_000)
+
+    def test_migration_from_pre_art_schema_backfills_from_raw(self):
+        # an archive.db as shipped before the art columns existed
+        self.conn.close()
+        os.remove(self.db)
+        old_conn = sqlite3.connect(self.db)
+        old_conn.executescript("""
+            CREATE TABLE messages (
+                id TEXT PRIMARY KEY, ts REAL NOT NULL,
+                channel TEXT NOT NULL DEFAULT '',
+                channel_lc TEXT NOT NULL DEFAULT '',
+                nick TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT '',
+                text TEXT NOT NULL DEFAULT '', prefix TEXT NOT NULL DEFAULT '',
+                echo INTEGER NOT NULL DEFAULT 0,
+                raw TEXT NOT NULL DEFAULT '{}');
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        """)
+        old_summary = art_summary()
+        del old_summary["art_lines"], old_summary["art_ids"]
+        kv_summary = art_summary(id="art-kv-2", ts=3002.0)
+        del kv_summary["art_ids"]
+        for e in (ev(1, 2999.0, text="plain"), old_summary, kv_summary):
+            old_conn.execute(
+                "INSERT INTO messages(id, ts, channel, channel_lc, nick,"
+                " type, text, raw) VALUES (?,?,?,?,?,?,?,?)",
+                (e["id"], e["ts"], e["channel"], e["channel"].lower(),
+                 e["nick"], e["type"], e["text"], json.dumps(e)),
+            )
+        old_conn.commit()
+        old_conn.close()
+
+        self.conn = archive_index.connect(self.db)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(messages)")}
+        self.assertTrue({"is_art", "burst_count", "art_lines"} <= cols)
+        out = archive_index.history(self.conn, "#tcpdirect")
+        by_id = {m["id"]: m for m in out["messages"]}
+        # old summary: flags backfilled from raw, art_lines stays null
+        self.assertTrue(by_id["art-id-raw-0-4"]["is_art"])
+        self.assertEqual(by_id["art-id-raw-0-4"]["burst_count"], 4)
+        self.assertIsNone(by_id["art-id-raw-0-4"]["art_lines"])
+        # summary whose raw already carried art_lines gets them back
+        self.assertEqual(by_id["art-kv-2"]["art_lines"], ART_LINES)
+        self.assertIsNone(by_id["id-1"]["art_lines"])
+        # and new summaries store normally on the migrated db
+        archive_index.insert_events(self.conn, [art_summary(
+            id="art-new-4", ts=3003.0)])
+        self.conn.commit()
+        found = archive_index.search(self.conn, "secretword")
+        self.assertEqual({m["id"] for m in found["results"]},
+                         {"art-kv-2", "art-new-4"})
+
+
 class TestServiceAuth(ArchiveTestCase):
     def test_auth_rejection_and_ok(self):
-        archive_index.insert_events(self.conn, [ev(1, 1000.0, text="secret banana")])
+        summary = art_summary(ts=1001.0)
+        del summary["art_ids"]
+        archive_index.insert_events(
+            self.conn, [ev(1, 1000.0, text="secret banana"), summary])
         self.conn.commit()
         self.conn.close()
         with mock.patch.dict(os.environ, {"ARCHIVE_TOKEN": "test-token-123",
@@ -207,12 +347,18 @@ class TestServiceAuth(ArchiveTestCase):
                 self.assertEqual(get("/archive/health", token="wrong")[0], 401)
                 code, body = get("/archive/health", token="test-token-123")
                 self.assertEqual(code, 200)
-                self.assertEqual(body["count"], 1)
+                self.assertEqual(body["count"], 2)
                 code, body = get("/archive/search?q=banana", token="test-token-123")
                 self.assertEqual(body["results"][0]["text"], "secret banana")
                 code, body = get("/archive/history?channel=%23tcpdirect",
                                  token="test-token-123")
-                self.assertEqual(len(body["messages"]), 1)
+                self.assertEqual(len(body["messages"]), 2)
+                # art summary rides history with its raw lines intact
+                self.assertEqual(body["messages"][1]["art_lines"], ART_LINES)
+                self.assertTrue(body["messages"][1]["is_art"])
+                code, body = get("/archive/search?q=secretword",
+                                 token="test-token-123")
+                self.assertEqual(body["results"][0]["art_lines"], ART_LINES)
                 self.assertEqual(get("/archive/nope", token="test-token-123")[0], 404)
                 self.assertEqual(
                     get("/archive/history", token="test-token-123")[0], 400)

@@ -27,6 +27,19 @@ Design notes (dec 11, 2026):
   hence text is ignored for those types. This is an import-time check,
   not a unique index: a legit repeat (same nick, same text, same
   millisecond) in the NDJSON stream itself must never be dropped.
+- Art summaries: a collapsed ansi-art burst carries is_art, burst_count
+  and art_lines (raw lines, capped by bouncer.burst.cap_art_lines) in
+  dedicated columns, surfaced by history/search so the ui can render
+  the art from scrollback too. The daemon appends the summary to the
+  NDJSON log with art_ids naming the collapsed raw events; importing
+  such a summary deletes those individual rows from this index (the
+  NDJSON log itself keeps them — it stays the raw source of truth),
+  so archive history shows the same collapsed block as the KV window
+  instead of the flood plus its summary. Art text is searchable: the
+  summary text matches through FTS/LIKE as before, and search also
+  matches terms inside art_lines, so collapsing a burst does not make
+  words inside the art unfindable. Old summaries without art_lines
+  (pre-viewer KV backfill) return art_lines=null.
 """
 
 import hashlib
@@ -35,6 +48,8 @@ import logging
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from .burst import cap_art_lines
 
 logger = logging.getLogger("bouncer.archive_index")
 
@@ -51,6 +66,9 @@ CREATE TABLE IF NOT EXISTS messages (
     text       TEXT NOT NULL DEFAULT '',
     prefix     TEXT NOT NULL DEFAULT '',
     echo       INTEGER NOT NULL DEFAULT 0,
+    is_art     INTEGER NOT NULL DEFAULT 0,
+    burst_count INTEGER,
+    art_lines  TEXT,
     raw        TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_messages_channel_ts
@@ -97,6 +115,7 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     fts = _ensure_fts(conn)
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('fts5', ?) "
@@ -105,6 +124,65 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     )
     conn.commit()
     return conn
+
+
+# Columns added after the first archive.db shipped. ALTER TABLE ADD
+# COLUMN with a constant default is backward compatible: old code
+# reading the migrated db ignores them, new code reading an old db
+# migrates it in place on connect.
+_ADDED_COLUMNS = {
+    "is_art": "INTEGER NOT NULL DEFAULT 0",
+    "burst_count": "INTEGER",
+    "art_lines": "TEXT",
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    existing = {r[1] for r in conn.execute("PRAGMA table_info(messages)")}
+    added = False
+    for name, decl in _ADDED_COLUMNS.items():
+        if name in existing:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE messages ADD COLUMN {name} {decl}")
+            added = True
+        except sqlite3.OperationalError as exc:
+            # a concurrent connect (tail thread + request) won the race
+            if "duplicate column" not in str(exc):
+                raise
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_messages_art_lines "
+        "ON messages (ts) WHERE art_lines IS NOT NULL"
+    )
+    if added:
+        _backfill_art_columns(conn)
+
+
+def _backfill_art_columns(conn: sqlite3.Connection) -> None:
+    """
+    One-time, at migration: rows imported before the art columns
+    existed still carry is_art/burst_count/art_lines in their raw
+    event JSON (KV-backfilled summaries). Lift them into the columns.
+    Rows whose raw has none of those keys are left alone — old
+    summaries keep art_lines=null, nothing is reconstructed.
+    """
+    rows = conn.execute(
+        "SELECT id, raw FROM messages "
+        "WHERE raw LIKE '%\"is_art\"%' OR raw LIKE '%\"art_lines\"%'"
+    ).fetchall()
+    for row in rows:
+        try:
+            ev = json.loads(row["raw"])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(ev, dict):
+            continue
+        art = _art_fields(ev)
+        conn.execute(
+            "UPDATE messages SET is_art=?, burst_count=?, art_lines=? "
+            "WHERE id=?",
+            (art["is_art"], art["burst_count"], art["art_lines"], row["id"]),
+        )
 
 
 def _ensure_fts(conn: sqlite3.Connection) -> bool:
@@ -147,6 +225,28 @@ def normalize_ts(ts: Any) -> Optional[float]:
     return n
 
 
+def _art_fields(ev: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    is_art / burst_count / art_lines off an event, validated and
+    capped (a KV backfill is not trusted to respect the caps).
+    art_lines is stored as a JSON array string, or None when the
+    event carries none — old summaries, single-line art, normal chat.
+    """
+    raw_lines = ev.get("art_lines")
+    art_lines = None
+    if isinstance(raw_lines, list) and raw_lines:
+        art_lines = json.dumps(cap_art_lines(raw_lines), ensure_ascii=False)
+    burst_count = ev.get("burst_count")
+    if not isinstance(burst_count, int) or isinstance(burst_count, bool) \
+            or burst_count < 0:
+        burst_count = None
+    return {
+        "is_art": 1 if ev.get("is_art") else 0,
+        "burst_count": burst_count,
+        "art_lines": art_lines,
+    }
+
+
 def normalize_event(ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Map an NDJSON or KV-shaped event onto the messages row shape."""
     if not isinstance(ev, dict):
@@ -165,6 +265,7 @@ def normalize_event(ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         # Deterministic synthetic id: re-importing the same row dedups.
         seed = f"{channel.lower()}|{ts:.3f}|{nick}|{etype}|{text}"
         ev_id = "synth-" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
+    art_ids = ev.get("art_ids")
     return {
         "id": ev_id,
         "ts": ts,
@@ -175,6 +276,11 @@ def normalize_event(ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "text": text,
         "prefix": prefix,
         "echo": echo,
+        **_art_fields(ev),
+        # not a column: ids of the raw events this summary collapsed,
+        # consumed by insert_events to collapse the index too
+        "art_ids": [i for i in art_ids if isinstance(i, str) and i]
+        if isinstance(art_ids, list) else [],
         "raw": json.dumps(ev, ensure_ascii=False),
     }
 
@@ -204,14 +310,25 @@ def insert_events(
         if row is None:
             skipped += 1
             continue
+        # Collapse the index to match: the raw lines this summary
+        # replaced leave the index (never the NDJSON log). Done even
+        # when the summary itself dedups below, so re-importing a log
+        # from offset 0 re-collapses instead of resurrecting the flood.
+        collapsed = [i for i in row["art_ids"] if i != row["id"]]
+        if collapsed:
+            conn.executemany(
+                "DELETE FROM messages WHERE id=?",
+                [(i,) for i in collapsed],
+            )
         if secondary_dedup and _secondary_exists(conn, row):
             deduped += 1
             continue
         cur = conn.execute(
             "INSERT OR IGNORE INTO messages"
-            "(id, ts, channel, channel_lc, nick, type, text, prefix, echo, raw) "
+            "(id, ts, channel, channel_lc, nick, type, text, prefix, echo,"
+            " is_art, burst_count, art_lines, raw) "
             "VALUES (:id, :ts, :channel, :channel_lc, :nick, :type, :text,"
-            " :prefix, :echo, :raw)",
+            " :prefix, :echo, :is_art, :burst_count, :art_lines, :raw)",
             row,
         )
         if cur.rowcount:
@@ -304,6 +421,17 @@ def import_log_dir(conn: sqlite3.Connection, log_dir: str | Path) -> Dict[str, i
 
 
 def _row_shape(row: sqlite3.Row) -> Dict[str, Any]:
+    keys = row.keys()
+    art_lines = None
+    if "art_lines" in keys and row["art_lines"]:
+        try:
+            parsed = json.loads(row["art_lines"])
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, list) and all(
+            isinstance(l, str) for l in parsed
+        ):
+            art_lines = parsed
     return {
         "id": row["id"],
         "ts": row["ts"],
@@ -313,6 +441,11 @@ def _row_shape(row: sqlite3.Row) -> Dict[str, Any]:
         "type": row["type"],
         "prefix": row["prefix"],
         "echo": bool(row["echo"]),
+        "is_art": bool(row["is_art"]) if "is_art" in keys else False,
+        "burst_count": row["burst_count"] if "burst_count" in keys else None,
+        # null for normal chat, single-line art, and old summaries
+        # imported before art_lines existed
+        "art_lines": art_lines,
     }
 
 
@@ -355,27 +488,42 @@ def search(
     before_ts: Optional[float] = None,
     limit: int = 50,
 ) -> Dict[str, Any]:
-    """Newest-first text search, optionally scoped to one channel."""
+    """
+    Newest-first text search, optionally scoped to one channel.
+
+    Summary text matches exactly as before (FTS5, or LIKE fallback).
+    Terms inside a summary's art_lines also match, so collapsing a
+    burst does not make words inside the art unfindable; that branch
+    is a LIKE over the stored JSON, ANDed per term like the FTS path.
+    """
     limit = max(1, min(int(limit), 100))
     params: List[Any] = []
     if has_fts(conn) and q.split():
+        art_match = " AND ".join(
+            "art_lines LIKE ? ESCAPE '\\'" for _ in q.split()
+        )
         sql = (
-            "SELECT m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid "
-            "WHERE f.messages_fts MATCH ?"
+            "SELECT * FROM messages WHERE ("
+            "rowid IN (SELECT rowid FROM messages_fts "
+            "WHERE messages_fts MATCH ?) "
+            f"OR (art_lines IS NOT NULL AND {art_match}))"
         )
         params.append(_fts_query(q))
-        prefix = "m."
+        params.extend("%" + _like_escape(t) + "%" for t in q.split())
     else:
-        sql = "SELECT * FROM messages WHERE text LIKE ? ESCAPE '\\'"
+        sql = (
+            "SELECT * FROM messages WHERE (text LIKE ? ESCAPE '\\' "
+            "OR (art_lines IS NOT NULL AND art_lines LIKE ? ESCAPE '\\'))"
+        )
         params.append("%" + _like_escape(q) + "%")
-        prefix = ""
+        params.append("%" + _like_escape(q) + "%")
     if channel:
-        sql += f" AND {prefix}channel_lc=?"
+        sql += " AND channel_lc=?"
         params.append(channel.lower())
     if before_ts is not None:
-        sql += f" AND {prefix}ts < ?"
+        sql += " AND ts < ?"
         params.append(float(before_ts))
-    sql += f" ORDER BY {prefix}ts DESC, {prefix}id DESC LIMIT ?"
+    sql += " ORDER BY ts DESC, id DESC LIMIT ?"
     params.append(limit + 1)
     rows = conn.execute(sql, params).fetchall()
     has_more = len(rows) > limit
