@@ -1,25 +1,25 @@
-# Bownser (`irc-bouncer`)
+# bownser (`irc-bouncer`)
 
 [![License: WTFPL](https://img.shields.io/badge/License-WTFPL-brightgreen.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)]()
 [![Zero External Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(Stdlib)-success.svg)]()
 [![Vercel KV](https://img.shields.io/badge/Sync-Vercel%20KV%20%2F%20Upstash-black.svg)]()
 
-A resilient, zero-dependency Python 3.11+ daemon that maintains a persistent IRC connection, ingests incoming traffic to a Vercel serverless API backed by KV storage, and polls/consumes an outbound message queue with anti-flood rate pacing and command injection sanitization.
+a resilient, zero-dependency Python 3.11+ daemon that sits in IRC so you don't have to. it holds a persistent connection, ingests incoming traffic to a Vercel serverless API backed by KV storage, and polls an outbound message queue like a very patient butler, complete with anti-flood rate pacing and command injection sanitization so nobody gets to smuggle protocol lines in through the side door.
 
-Decoupled from `extendobot` so it can run locally or be moved to a remote VM/container without code modifications.
+decoupled from `extendobot` so it can run locally or be moved to a remote VM/container without code modifications. the bouncer does not care where the door is.
 
-## Web frontend
+## web frontend
 
-The browser UI for this daemon lives in `web/` in this repo: a static
+the browser UI for this daemon lives in `web/` in this repo: a static
 client at `/hardchats` plus serverless API routes at `/api/bouncer/*`,
-backed by Vercel KV / Upstash Redis. See `web/README.md` for the setup
+backed by Vercel KV / Upstash Redis. see `web/README.md` for the setup
 (KV store, env vars, deploy) — the daemon talks to it over
 `POST /ingest`, `GET /outbox`, and `POST /ack`.
 
 ---
 
-## Architecture & Features
+## architecture & features
 
 ```
                +-------------------------------------------+
@@ -44,40 +44,40 @@ backed by Vercel KV / Upstash Redis. See `web/README.md` for the setup
                        +---------------------------+
 ```
 
-1. **Persistent Connection & Auto-Reconnect Loop:**
-   - Native TLS socket with SNI (`ssl.create_default_context()`).
+1. **persistent connection & auto-reconnect loop:**
+   - native TLS socket with SNI (`ssl.create_default_context()`).
    - SASL PLAIN authentication handshake and NickServ support.
-   - PING/PONG keepalive handling and channel auto-join on reconnect.
-   - Exponential backoff with random jitter (`1s` -> `2s` -> `4s` ... up to `60s`), resetting after 30 seconds of stable uptime.
+   - PING/PONG keepalive handling and channel auto-join on reconnect, because a bouncer that forgets which room it was guarding is just a guy standing in a hallway.
+   - exponential backoff with random jitter (`1s` -> `2s` -> `4s` ... up to `60s`), resetting after 30 seconds of stable uptime.
 
-2. **Inbound Buffering, Burst Detection & Ingest (`POST /ingest`):**
-   - Captures `PRIVMSG`, `NOTICE`, `JOIN`, `PART`, `QUIT`, `NICK`, `TOPIC` (and RPL_TOPIC `332`), and `MODE` events.
-   - **Burst Detection & ANSI Art Collapsing**: Buffers rapid consecutive messages from a user within a configurable window (`BURST_WINDOW_SEC=1.5`). Detects Unicode block art (`[\u2500-\u259F\u25A0-\u25FF]`), dense mIRC color floods, repeated divider lines, and low-alpha ASCII art figures, collapsing the entire flood into a single summary line (`[ansi art block: N lines from user]`) before ingestion.
-   - Raw full events remain preserved in local daily NDJSON cold storage while keeping Vercel KV and the web UI clean.
-   - Formats structured payloads `{ id, ts, type, channel, nick, target, text }`.
-   - Batches events every `INGEST_FLUSH_MS` (default `300ms`).
-   - Bounded in-memory retry buffer (capped at `MAX_INGEST_BUFFER_SIZE=5000` events) prevents memory exhaustion and drops oldest items only under sustained API outages without crashing the IRC socket.
+2. **inbound buffering, burst detection & ingest (`POST /ingest`):**
+   - captures `PRIVMSG`, `NOTICE`, `JOIN`, `PART`, `QUIT`, `NICK`, `TOPIC` (and RPL_TOPIC `332`), and `MODE` events.
+   - **burst detection & ANSI art collapsing**: buffers rapid consecutive messages from a user within a configurable window (`BURST_WINDOW_SEC=1.5`). detects Unicode block art (`[\u2500-\u259F\u25A0-\u25FF]`), dense mIRC color floods, repeated divider lines, and low-alpha ASCII art figures, collapsing the entire flood into a single summary line (`[ansi art block: N lines from user]`) before ingestion. the art is appreciated. the art is also forty lines tall.
+   - raw full events remain preserved in local daily NDJSON cold storage while keeping Vercel KV and the web UI clean.
+   - formats structured payloads `{ id, ts, type, channel, nick, target, text }`.
+   - batches events every `INGEST_FLUSH_MS` (default `300ms`).
+   - bounded in-memory retry buffer (capped at `MAX_INGEST_BUFFER_SIZE=5000` events) prevents memory exhaustion and drops oldest items only under sustained API outages without crashing the IRC socket. it would rather forget than fall over.
 
-3. **Outbound Queue Consumption (`GET /outbox` + `POST /ack`):**
-   - Polls `GET ${BOUNCER_API_BASE}/outbox` on a timer with adaptive idle backoff (`1500ms` -> `3000ms`).
-   - Handles payloads of `{ id, ts, channel, text, kind }` (`privmsg`, `action`, `join`, `part`, `raw`).
-   - **Anti-Flood Rate Limiter:** Strictly paces commands according to `IRC_SEND_DELAY_MS` (default `700ms`) to avoid IRC `Excess Flood` server disconnects.
-   - **Command Injection Prevention:** Strips null bytes, splits multi-line messages safely across distinct protocol lines, and prevents CRLF header injection.
-   - **Acknowledgment & Echo:** Calls `POST ${BOUNCER_API_BASE}/ack` with sent IDs and mirrors confirmed sent messages back into the ingest buffer/log for optimistic UI synchronization.
+3. **outbound queue consumption (`GET /outbox` + `POST /ack`):**
+   - polls `GET ${BOUNCER_API_BASE}/outbox` on a timer with adaptive idle backoff (`1500ms` -> `3000ms`).
+   - handles payloads of `{ id, ts, channel, text, kind }` (`privmsg`, `action`, `join`, `part`, `raw`).
+   - **anti-flood rate limiter:** strictly paces commands according to `IRC_SEND_DELAY_MS` (default `700ms`) to avoid IRC `Excess Flood` server disconnects. enthusiasm is throttled for your own protection.
+   - **command injection prevention:** strips null bytes, splits multi-line messages safely across distinct protocol lines, and prevents CRLF header injection.
+   - **acknowledgment & echo:** calls `POST ${BOUNCER_API_BASE}/ack` with sent IDs and mirrors confirmed sent messages back into the ingest buffer/log for optimistic UI synchronization.
 
-4. **Cold Log Archival:**
-   - Appends all events locally to daily NDJSON files (`logs/irc-YYYY-MM-DD.ndjson`).
-   - When `ARCHIVE_TO_DRIVE=true`, a background task flushes closed daily snapshots to Google Drive on `ARCHIVE_FLUSH_INTERVAL_SEC` intervals in an isolated thread without stalling the event loop.
+4. **cold log archival:**
+   - appends all events locally to daily NDJSON files (`logs/irc-YYYY-MM-DD.ndjson`).
+   - when `ARCHIVE_TO_DRIVE=true`, a background task flushes closed daily snapshots to Google Drive on `ARCHIVE_FLUSH_INTERVAL_SEC` intervals in an isolated thread without stalling the event loop. history, filed away where it can judge you later.
 
-5. **Graceful Shutdown:**
-   - Intercepts `SIGINT` and `SIGTERM` signals (compatible with Windows and Linux).
-   - Drains the outbound send queue, performs a final flush of buffered inbound events to `/ingest`, and cleanly sends `QUIT :Bouncer disconnecting`.
+5. **graceful shutdown:**
+   - intercepts `SIGINT` and `SIGTERM` signals (compatible with Windows and Linux).
+   - drains the outbound send queue, performs a final flush of buffered inbound events to `/ingest`, and cleanly sends `QUIT :Bouncer disconnecting`. even the exit is polite.
 
 ---
 
-## Configuration
+## configuration
 
-Settings can be specified via environment variables or a `.env` file in the working directory (copy from `.env.example`).
+settings can be specified via environment variables or a `.env` file in the working directory (copy from `.env.example`). every knob the daemon has, laid out in the open:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -107,51 +107,50 @@ Settings can be specified via environment variables or a `.env` file in the work
 
 ---
 
-## Windows Desktop & Autorun Setup (No WSL Required)
+## windows desktop & autorun setup (no WSL required)
 
-You do **not** need WSL or an open terminal to run `irc-bouncer`.
+you do **not** need WSL or an open terminal to run `irc-bouncer`. double-clicking things is a complete and valid operations strategy.
 
-### One-Click Controls (Double-Click in Windows Explorer)
+### one-click controls (double-click in Windows Explorer)
 - **`install-autorun.bat`** (or `install-irc-bouncer-autorun.bat` in the workspace root):
-  Registers a silent Windows Startup shortcut. Once installed, `irc-bouncer` starts automatically every time you log on or turn on your laptop. Also starts it immediately.
+  registers a silent Windows Startup shortcut. once installed, `irc-bouncer` starts automatically every time you log on or turn on your laptop. also starts it immediately, because waiting for a reboot to find out if it works is for other people.
 - **`start-bouncer.bat`** (or `start-irc-bouncer.bat`):
-  Launches the bouncer silently in the background via `pythonw.exe` (no black console window staying open).
+  launches the bouncer silently in the background via `pythonw.exe` (no black console window staying open).
 - **`status-bouncer.bat`** (or `status-irc-bouncer.bat`):
-  Checks if the daemon is currently running (shows PID, memory, uptime) and prints the last 15 lines of `logs\bouncer-daemon.log`.
+  checks if the daemon is currently running (shows PID, memory, uptime) and prints the last 15 lines of `logs\bouncer-daemon.log`.
 - **`stop-bouncer.bat`** (or `stop-irc-bouncer.bat`):
-  Gracefully terminates the background daemon.
+  gracefully terminates the background daemon.
 - **`uninstall-autorun.bat`**:
-  Removes the Windows Startup shortcut and stops the daemon.
+  removes the Windows Startup shortcut and stops the daemon. the bouncer leaves the way it came: quietly.
 
 ---
 
-## Quickstart
+## quickstart
 
-### 1. Configure `.env`
+### 1. configure `.env`
 ```bash
 cp .env.example .env
 # Edit .env with your credentials and channel list
 ```
 
-### 2. Run the Daemon
+### 2. run the daemon
 ```bash
 python main.py
 ```
 
-Or pass command-line overrides:
+or pass command-line overrides:
 ```bash
 python main.py --server irc.libera.chat --port 6697 --nick casu_bouncer --channels "#casuconsulto,#bots" --verbose
 ```
 
-### 3. Run Tests
-The test suite utilizes mocked IRC server sockets and mocked HTTP layers with 100% standard library `unittest`:
+### 3. run tests
+the test suite utilizes mocked IRC server sockets and mocked HTTP layers with 100% standard library `unittest` — no dependencies were harmed, or indeed involved:
 ```bash
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
 ---
 
-## License
+## license
 
-This project is licensed under the **WTFPL** (Do What The Fuck You Want To Public License) - see the [LICENSE](LICENSE) file for details.
-
+this project is licensed under the **WTFPL** (Do What The Fuck You Want To Public License) - see the [LICENSE](LICENSE) file for details.
