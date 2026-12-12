@@ -187,6 +187,7 @@ class TestSubmit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen["auth"], "Bearer sekrit")
         self.assertIn("do a thing", seen["body"]["text"])
         self.assertNotIn("bouncer_send", seen["body"]["text"])
+        self.assertEqual(seen["body"]["origin"], "hardchats")
 
     async def test_no_token_no_http(self):
         with patch("bouncer.ai_command.urllib.request.urlopen") as urlopen:

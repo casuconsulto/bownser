@@ -30,7 +30,8 @@ Config: BIDIPOQO_API_BASE (default
 https://api.casuconsulto.click/bidipoqo/api/bidipoqo) and
 BIDIPOQO_SUBMIT_TOKEN (machine bearer for POST {base}/submit-machine
 and GET {base}/status, the same token the tasks-api dispatch uses;
-submit text cap 20000 chars server-side).
+submit text cap 20000 chars server-side; submissions declare
+origin "hardchats" for bidipoqo source attribution).
 """
 
 import asyncio
@@ -47,6 +48,13 @@ from typing import Awaitable, Callable, List, Optional, Tuple
 logger = logging.getLogger("bouncer.ai_command")
 
 DEFAULT_BIDIPOQO_API_BASE = "https://api.casuconsulto.click/bidipoqo/api/bidipoqo"
+
+# bidipoqo origin attribution (dec 11 2026): every machine submission
+# declares where it came from, carried in the signed manifest so jobs
+# can be attributed to their source. server validates 1-64 chars
+# [A-Za-z0-9._-] and rejects malformed origins (400, nothing queued);
+# absent would read "unknown". hardchats /ai jobs are ours: "hardchats".
+BIDIPOQO_ORIGIN = "hardchats"
 
 # server-side cap on POST /submit-machine text
 MAX_SUBMIT_TEXT = 20000
@@ -145,7 +153,7 @@ def _sync_submit(
     already have the job). The token is never logged.
     """
     url = api_base.rstrip("/") + "/submit-machine"
-    body = json.dumps({"text": text}).encode("utf-8")
+    body = json.dumps({"text": text, "origin": BIDIPOQO_ORIGIN}).encode("utf-8")
     for attempt in (1, 2):
         req = urllib.request.Request(
             url,
