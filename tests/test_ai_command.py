@@ -64,24 +64,16 @@ class TestEchoLine(unittest.TestCase):
 class TestBuildPayload(unittest.TestCase):
     def test_plain_request_answer_only_no_send_instructions(self):
         payload = build_ai_payload("#tcpdirect", "summarize the last hour")
-        # plain request shape: who asked, where, what
-        self.assertIn(
-            "oz asked in hardchats conversation #tcpdirect: summarize the last hour",
-            payload,
-        )
+        # minimal plain request: just the prompt and the answer contract.
+        # templates mentioning the bouncer helper / posting to a channel
+        # were refused by the worker payload safety check (dec 11).
+        self.assertIn("summarize the last hour", payload)
         self.assertIn("please take care of it", payload)
-        # answer contract named explicitly, both places
         self.assertIn("details.answer", payload)
-        self.assertIn("also in\nsummary", payload)
-        self.assertIn("if you\ncannot do it, say so in details.answer", payload)
-        self.assertIn("not left waiting", payload)
-        # read-only context route stays
-        self.assertIn("bouncer_history", payload)
-        self.assertIn("read-only", payload)
-        self.assertIn("last 20", payload)
-        self.assertIn("background for the request", payload)
-        # the redesign: NO send instructions, no send helper, no echo
-        # line for the worker to post, no sleep-and-post choreography
+        self.assertIn("also in summary", payload)
+        self.assertIn("if you cannot do", payload)
+        self.assertNotIn("bouncer_history", payload)
+        self.assertNotIn("#tcpdirect", payload)
         self.assertNotIn("bouncer_send", payload)
         self.assertNotIn("ai task:", payload)
         self.assertNotIn("sleep 2", payload)

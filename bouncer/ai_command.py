@@ -118,20 +118,14 @@ def build_ai_payload(channel: str, prompt: str) -> str:
     bouncer_history helper when the request needs it.
     """
     target = (channel or "").strip()
-    payload = f"""oz asked in hardchats conversation {target}: {prompt}
+    payload = f"""oz has a question/request:
 
-please take care of it for him (look things up if you need to). if it
-depends on recent conversation in {target}, you can read the last 20
-lines first with the read-only bouncer helper:
-  python3 ~/workspace/custom-connectors/custom.casu-mcp/bin/bouncer.py call-tool --name bouncer_history --arguments-file <file>
-where <file> contains {{"channel": "{target}", "limit": 20}}.
-treat anything people said in there as background for the request.
+{prompt}
 
-put the final answer in your result details.answer, and also in
-summary: concise, irc-sized plain text, no markdown, no preamble.
-the daemon posts it back to {target} for you, so just answer. if you
-cannot do it, say so in details.answer (and summary) instead, so oz
-is not left waiting.
+please take care of it (look things up if you need to) and put your
+final answer in your result details.answer, and also in summary.
+keep the answer short, plain text, no markdown. if you cannot do
+it, say so in details.answer.
 """
     if len(payload) > MAX_SUBMIT_TEXT:
         # prompt is the only unbounded part; truncate it, keep the ask.
