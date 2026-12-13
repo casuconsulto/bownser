@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -206,7 +207,10 @@ func (c *Client) ReadLoop(ctx context.Context) {
 	if conn == nil || reader == nil {
 		return
 	}
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	// ctx cancel wakes the read with a deadline, not a close:
+	// Disconnect below still has to write the polite QUIT on this
+	// socket (python disconnect() sends QUIT before closing).
+	stop := context.AfterFunc(ctx, func() { conn.SetReadDeadline(time.Now()) })
 	defer stop()
 	for {
 		lineBytes, err := reader.ReadBytes('\n')

@@ -59,7 +59,10 @@ feature f9 archive
 
 feature f10 graceful shutdown
   given sigint or sigterm
-  expect send queue drained, final ingest flush, polite QUIT
+  expect burst flushed, final ingest flush, polite QUIT
+  expect send queue stopped without draining (python live behavior:
+    unsent stays unacked in outbox, redelivers next start; the
+    original "drained" wording was wrong against daemon.py stop)
 
 feature f11 operability
   expect idle rss at or below python daemon, inside 48/80mb cap
