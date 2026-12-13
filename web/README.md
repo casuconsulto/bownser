@@ -38,6 +38,7 @@ web/
                          (web push; /push/test was removed dec 9, 2026)
   scripts/outbox-poller.mjs   daemon-side sketch: peek, send, ack
   scripts/merge-into-hub.sh   copy hardchats/ + api/ into projects-hub
+  scripts/check-hub-drift.py  fail if web/ drifted from shipped hub copy
   .env.example  vercel.json  package.json (zero dependencies)
 ```
 
@@ -67,6 +68,13 @@ web/
    - *standalone test:* deploy this folder as its own vercel project
      (`vercel deploy --prod` from a temp copy, per the usual cli flow).
      the ui is then at `<project>.vercel.app/hardchats`.
+   - *sync back after deploy:* the live ui/api ship from the
+     projects-hub tree; after a hub deploy, sync the exact shipped
+     `hardchats/` + `api/bouncer/` back into `web/hardchats/` +
+     `web/api/bouncer/` here and run
+     `web/scripts/check-hub-drift.py --hub ~/workspace/vercel-apps/projects-hub`
+     (from the vm, where both trees exist). it exits nonzero listing
+     every missing/extra/differing file, so divergence is loud.
    - *the real home:* `./scripts/merge-into-hub.sh`, then set the env vars
      on the **projects-hub** project and redeploy the hub with the
      extended deploy set — `index.html + assets/ + how-i-use-ai/ +

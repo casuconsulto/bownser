@@ -7,7 +7,8 @@
 // convention _lib.js and _push.js already rely on — and this file
 // dispatches to them by the route param. the public urls never change:
 // /api/bouncer/ingest, /messages, /users, /send, /outbox, /ack, /auth,
-// /status, /push/config, /push/subscribe, /push/unsubscribe all still
+// /status, /archive, /prune, /push/config, /push/subscribe,
+// /push/unsubscribe all still
 // answer at their own urls, so the daemon and the ui need no changes.
 // /api/bouncer/push/test is gone entirely (removed dec 9, 2026 —
 // oz: not necessary): it 404s now, and the ui no longer offers it.
@@ -23,10 +24,12 @@ const lib = require('./_lib');
 
 const HANDLERS = {
   ack: require('./_ack'),
+  archive: require('./_archive'),
   auth: require('./_auth'),
   ingest: require('./_ingest'),
   messages: require('./_messages'),
   outbox: require('./_outbox'),
+  prune: require('./_prune'),
   send: require('./_send'),
   status: require('./_status'),
   'upload-token': require('./_upload-token'),

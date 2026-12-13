@@ -1,10 +1,168 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-font="gohu" data-theme="phosphor" data-palette="green">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>hardchats — irc</title>
+<script data-host="hardchats" data-default-theme="phosphor" data-themes="phosphor,bbs,terminal,hub" data-fonts="gohu,3270,bigblueterm,daddytimemono,departuremono,fantasquesansm,hack,heavydata,hurmit,iosevkatermslab,lekton,monofur,monoid,mononoki,mplus,opendyslexic,profont,proggyclean,shuretechmono,terminess,system">
+// paste inline in <head> with data-host / data-default-theme /
+// data-themes / data-fonts attributes on the script tag.
+// contract: CONTRACT.md in ozmos343/themes.
+/* casu themes — pre-paint boot snippet. paste inline in <head>,
+ * before any stylesheet that cares about the theme. reads the
+ * casu-theme cookie (CONTRACT.md, ozmos343/themes) and sets
+ * data-theme / data-palette / data-font on <html> before first
+ * paint. local and synchronous on purpose: it must never wait on
+ * the network. it never writes the cookie.
+ *
+ * config rides on the script tag itself:
+ *   <script data-host="dashboard" data-default-theme="hub"
+ *           data-themes="hub,playa,terminal"
+ *           data-fonts="gohu,mononoki"> ...this snippet...
+ * (no closing tag in this comment on purpose: a literal one would
+ * terminate the script element the snippet is pasted into.)
+ * data-themes / data-fonts optional (default: whole catalogue).
+ * the boot map below is injected at generation time; regenerate
+ * when definitions change (build-vendored.mjs, or fetch
+ * /boot-snippet.txt from themes.casuconsulto.click and paste).
+ */
+(function () {
+  'use strict';
+  var BOOT = {"hub":{"font":"gohu","palettes":[],"defaultPalette":null},"phosphor":{"font":"gohu","palettes":["green","amber","white"],"defaultPalette":"green"},"terminal":{"font":"mononoki","palettes":["afterglow","argonaut","atom","ayu-dark","ayu-light","ayu-mirage","batman","catppuccin-frappe","catppuccin-latte","catppuccin-macchiato","catppuccin-mocha","dracula","everforest-dark","everforest-light","gruvbox-dark","gruvbox-light","kanagawa","kanagawa-lotus","monokai","night-owl","nord","one-dark","one-light","oxocarbon","rose-pine","rose-pine-dawn","rose-pine-moon","solarized-dark","solarized-light","tango-dark","tokyo-night","tomorrow-night","tomorrow-night-bright","ubuntu"],"defaultPalette":"solarized-dark"},"bbs":{"font":"bigblueterm","palettes":["ansi","teal","magenta","mono","amber","green","white","c64"],"defaultPalette":"ansi"},"classic":{"font":"system","palettes":[],"defaultPalette":null},"gameboy":{"font":"proggyclean","palettes":[],"defaultPalette":null},"c64":{"font":"shuretechmono","palettes":[],"defaultPalette":null},"vhs":{"font":"hack","palettes":[],"defaultPalette":null},"paper":{"font":"daddytimemono","palettes":[],"defaultPalette":null},"midnight":{"font":"lekton","palettes":[],"defaultPalette":null},"synthwave":{"font":"fantasquesansm","palettes":[],"defaultPalette":null},"studio":{"font":"hack","palettes":[],"defaultPalette":null},"helm":{"font":"3270","palettes":[],"defaultPalette":null},"playa":{"font":"gohu","palettes":[],"defaultPalette":null}};
+  if (!BOOT) return;
+  var script = document.currentScript;
+  var cfg = (script && script.dataset) || {};
+  var offered = cfg.themes
+    ? cfg.themes.split(',').filter(function (id) { return BOOT[id]; })
+    : Object.keys(BOOT);
+  var fonts = cfg.fonts ? cfg.fonts.split(',') : null;
+  var fallback = (cfg.defaultTheme && BOOT[cfg.defaultTheme])
+    ? cfg.defaultTheme : offered[0];
+
+  var cookiePresent = false;
+  function readCookie() {
+    var prefix = 'casu-theme=';
+    var parts = document.cookie ? document.cookie.split(';') : [];
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i].trim();
+      if (part.indexOf(prefix) === 0) {
+        cookiePresent = true;
+        try {
+          var state = JSON.parse(
+            decodeURIComponent(part.slice(prefix.length)));
+          return (state && state.v === 1) ? state : null;
+        } catch (e) {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
+  // legacy prefs, applied for paint only when no cookie exists
+  // yet; the component adopts them into the cookie on mount. two
+  // shapes exist in the wild: dashboard localStorage
+  // muse-dash-prefs, and the older site-wide toggle key
+  // casuconsulto-theme ("light" / "dark" — gigglebitch and the
+  // hub-language properties; light maps to paper, dark to hub).
+  // the host's own shape wins: dashboard reads its prefs first,
+  // everyone else reads the toggle key first.
+  function readLegacyDash() {
+    try {
+      var raw = window.localStorage &&
+        window.localStorage.getItem('muse-dash-prefs');
+      if (!raw) return null;
+      var prefs = JSON.parse(raw);
+      if (!prefs || typeof prefs !== 'object') return null;
+      var state = { theme: null, palettes: {}, font: null,
+                    fontLock: false };
+      if (prefs.theme === 'random') {
+        // legacy random has no recorded roll: roll one for paint.
+        // the component adopts this same painted theme on mount,
+        // so paint and adopted state agree (no flash, no switch).
+        state.theme = offered[Math.floor(
+          Math.random() * offered.length)];
+      } else if (typeof prefs.theme === 'string' && BOOT[prefs.theme]) {
+        state.theme = prefs.theme;
+        if (typeof prefs.palette === 'string') {
+          state.palettes[prefs.theme] = prefs.palette;
+        }
+      }
+      if (prefs.fontOverride && typeof prefs.font === 'string') {
+        state.font = prefs.font;
+        state.fontLock = true;
+      }
+      return (state.theme || state.font) ? state : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function readLegacyCasu() {
+    try {
+      var raw = window.localStorage &&
+        window.localStorage.getItem('casuconsulto-theme');
+      var theme = raw === 'light' ? 'paper'
+        : raw === 'dark' ? 'hub' : null;
+      if (!theme || offered.indexOf(theme) < 0) return null;
+      return { theme: theme, palettes: {}, font: null,
+               fontLock: false };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function readLegacy() {
+    return cfg.host === 'dashboard'
+      ? (readLegacyDash() || readLegacyCasu())
+      : (readLegacyCasu() || readLegacyDash());
+  }
+
+  var cookieState = readCookie();
+  var state = cookieState ||
+    (cookiePresent ? null : readLegacy()) ||
+    { theme: null, palettes: {}, font: null, fontLock: false };
+
+  var themeId = (state.theme && offered.indexOf(state.theme) >= 0)
+    ? state.theme : fallback;
+  var theme = BOOT[themeId];
+  var root = document.documentElement;
+  if (themeId) root.dataset.theme = themeId;
+
+  if (theme && theme.palettes.length) {
+    var wanted = state.palettes && state.palettes[themeId];
+    root.dataset.palette =
+      (theme.palettes.indexOf(wanted) >= 0)
+        ? wanted : theme.defaultPalette;
+  } else {
+    delete root.dataset.palette;
+  }
+
+  var font = null;
+  if (state.fontLock && state.font &&
+      (!fonts || fonts.indexOf(state.font) >= 0)) {
+    font = state.font;
+  } else if (theme && (!fonts || fonts.indexOf(theme.font) >= 0)) {
+    font = theme.font;
+  }
+  if (font) root.dataset.font = font;
+  else delete root.dataset.font;
+})();
+</script>
+<script>
+// legacy hardchats picks, painted pre-paint only when no casu-theme
+// cookie exists yet (the boot snippet above already handled the
+// cookie + dashboard/casu legacy shapes and set defaults). the
+// adoption shim in appearance.js transcribes these into the cookie
+// on load; after that the cookie is the only theme state. palette
+// slugs map to their central names (themes.css speaks central).
+try{var d=document.documentElement;if(document.cookie.indexOf('casu-theme=')<0){var T=['phosphor','bbs','terminal','hub'],F='gohu,3270,bigblueterm,daddytimemono,departuremono,fantasquesansm,hack,heavydata,hurmit,iosevkatermslab,lekton,monofur,monoid,mononoki,mplus,opendyslexic,profont,proggyclean,shuretechmono,terminess,system'.split(','),M={'p1-green':'green','p3-amber':'amber','p4-white':'white','bbs-amber':'amber','bbs-green':'green','bbs-ice':'teal','bbs-magenta':'magenta'};var t=localStorage.getItem('hardchatsTheme');if(t&&T.indexOf(t)>=0)d.dataset.theme=t;var f=localStorage.getItem('hardchatsFont');if(f&&F.indexOf(f)>=0)d.dataset.font=f;var pal=localStorage.getItem('hardchatsPalette')||localStorage.getItem('hardchatsScheme');if(pal){pal=M[pal]||pal;d.dataset.palette=pal;}if(d.dataset.theme==='hub')delete d.dataset.palette;}}catch(e){}
+</script>
 <link rel="stylesheet" href="/hardchats/style.css">
+<link rel="stylesheet" href="/hardchats/fonts.css">
+<link rel="stylesheet" href="/hardchats/themes.css">
+<link rel="stylesheet" href="/hardchats/hub-bg.css">
+<link rel="stylesheet" href="https://themes.casuconsulto.click/v1/selector.css">
 <link rel="manifest" href="/hardchats/manifest.webmanifest">
 <meta name="theme-color" content="#050505">
 <link rel="apple-touch-icon" href="/hardchats/icon-180.png">
@@ -14,6 +172,17 @@
 </head>
 <body>
 <div class="scanlines" aria-hidden="true"></div>
+<!-- hub theme living background (hub-bg.css + hub-bg.js): the hub's own
+     layers, display:none unless [data-theme="hub"]. -->
+<canvas id="glyphField" aria-hidden="true"></canvas>
+<div class="hub-pulse" aria-hidden="true"></div>
+<div id="matrixLayer" aria-hidden="true"></div>
+<div id="pockets" aria-hidden="true"></div>
+<div id="scanSweep" aria-hidden="true"></div>
+<canvas id="vhsStatic" aria-hidden="true"></canvas>
+<div class="hub-edge" aria-hidden="true"></div>
+<div class="hub-tracking" aria-hidden="true"></div>
+<div id="fx" aria-hidden="true"></div>
 <div class="wrap">
 
   <header class="top">
@@ -27,9 +196,37 @@
       <span id="statusMeta" class="meta"></span>
       <button id="pushBtn" class="ghost" type="button" hidden>enable notifications</button>
       <button id="logoutBtn" class="ghost" type="button" hidden>log out</button>
+      <button id="searchBtn" class="ghost" type="button" title="search the archive" aria-label="search the archive" aria-expanded="false">⌕</button>
+      <button id="settingsBtn" class="ghost" type="button" title="settings" aria-label="settings">⚙</button>
       <button id="refreshBtn" class="refresh" type="button" title="refresh" aria-label="refresh page">↻</button>
     </div>
   </header>
+
+  <div id="settingsPanel" class="settings" hidden>
+    <div id="theme-selector"><p class="note">theme selector loading…</p></div>
+    <p class="note">a theme is a whole look — the font follows it unless you lock one, and the palette is the color scheme inside it, remembered per theme. the selector is the shared casuconsulto.click one, so your pick is remembered across the whole site; fonts stay self-hosted here. the symbols font sits behind every other font, so nerd glyphs render in any of them.</p>
+  </div>
+
+  <!-- archive search: popover under the header, same shape as the
+       settings panel. scope is this conversation or every
+       conversation; results tap through to the message in context.
+       no autocomplete attribute on the input on purpose (standing
+       rule: never turn autocomplete off — it blocks password
+       managers; a search box just leaves the attribute out). -->
+  <div id="searchPanel" class="search-panel" hidden>
+    <form id="searchForm" class="search-form">
+      <input id="searchInput" type="search" placeholder="search the archive…" aria-label="search the archive" maxlength="200">
+      <button id="searchSubmit" type="submit">search</button>
+      <button id="searchClose" class="ghost" type="button" aria-label="close search">×</button>
+    </form>
+    <div class="search-scope" role="group" aria-label="search scope">
+      <button id="scopeCurrent" type="button" aria-pressed="true">this conversation</button>
+      <button id="scopeAll" type="button" aria-pressed="false">all conversations</button>
+    </div>
+    <p id="searchStatus" class="search-status" hidden></p>
+    <div id="searchResults" class="search-results"></div>
+    <button id="searchMore" class="ghost search-more" type="button" hidden>more results</button>
+  </div>
 
   <section id="loginView" class="login" hidden>
     <form id="loginForm">
@@ -44,23 +241,41 @@
 
   <main id="appView" class="app" hidden>
     <aside class="channels">
-      <div class="chan-head">channels</div>
+      <div class="chan-head">conversations</div>
       <ul id="channelList" class="chan-list"></ul>
       <form id="joinForm" class="join">
-        <input id="joinInput" type="text" placeholder="/join #channel" autocomplete="off" spellcheck="false">
+        <input id="joinInput" type="text" placeholder="/join #channel" spellcheck="false">
         <button type="submit" aria-label="join channel">+</button>
       </form>
     </aside>
 
     <section class="chat" id="chatPanel">
-      <div id="log" class="log" aria-live="polite"></div>
-      <div id="emptyState" class="empty">no messages yet — the daemon posts here as they arrive.</div>
+      <div class="chat-main">
+        <div class="log-wrap">
+          <!-- archive scrollback bar: load-older affordance + state
+               line (loading / retry / beginning / unavailable), and
+               the back-to-live exit while viewing search context.
+               app.js owns its contents; it starts as load-older. -->
+          <div id="archiveBar" class="archive-bar"></div>
+          <div id="log" class="log" aria-live="polite"></div>
+          <div id="emptyState" class="empty">no messages yet — the daemon posts here as they arrive.</div>
+        </div>
+        <aside class="users" id="usersPanel">
+          <div class="users-head">
+            <button id="usersToggle" class="users-toggle" type="button" aria-expanded="true">users <span id="userCount"></span></button>
+            <span id="userMeta" class="meta"></span>
+          </div>
+          <ul id="userList" class="user-list"></ul>
+          <p id="userEmpty" class="user-empty">no user list yet — waiting for the daemon.</p>
+        </aside>
+      </div>
       <form id="composer" class="composer">
         <span id="chanLabel" class="chan-label">#—</span>
         <div id="attachPreview" class="attach-preview" hidden></div>
         <div class="composer-row">
           <div class="input-wrap">
-            <textarea id="msgInput" rows="1" placeholder="message…  /me does a thing · /join #chan" autocomplete="off" maxlength="10000"></textarea>
+            <div id="slashPopup" class="slash-popup" role="listbox" aria-label="slash commands" hidden></div>
+            <textarea id="msgInput" rows="1" placeholder="message…" maxlength="10000" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="slashPopup" aria-autocomplete="list"></textarea>
             <button id="attachBtn" class="attach" type="button" aria-label="attach image, audio, video, text or json" title="attach image, audio, video, text or json">📎</button>
             <input id="fileInput" type="file" accept="image/*,audio/*,video/*,.txt,.json" multiple hidden>
           </div>
@@ -69,18 +284,27 @@
       </form>
       <p id="pushStatus" class="foot push-status" hidden></p>
     </section>
-
-    <aside class="users" id="usersPanel">
-      <div class="users-head">
-        <button id="usersToggle" class="users-toggle" type="button" aria-expanded="true">users <span id="userCount"></span></button>
-        <span id="userMeta" class="meta"></span>
-      </div>
-      <ul id="userList" class="user-list"></ul>
-      <p id="userEmpty" class="user-empty">no user list yet — waiting for the daemon.</p>
-    </aside>
   </main>
 
+  <!-- ansi art viewer: a collapsed art burst's summary row links
+       here; the overlay shows just the block, black ground, exact
+       lines, properly colored. app.js fills the <pre> with spans
+       and text nodes (never innerhtml from message content), fits
+       the font to the widest line, and owns esc/backdrop/× close
+       plus focus in and back out. -->
+  <div id="artViewer" class="art-viewer" hidden>
+    <div class="art-viewer-panel" role="dialog" aria-modal="true" aria-label="ansi art viewer">
+      <button id="artViewerClose" class="art-viewer-close" type="button" aria-label="close ansi art viewer">×</button>
+      <pre id="artViewerPre" class="art-viewer-pre" tabindex="0"></pre>
+    </div>
+  </div>
+
+  <div id="ctxMenu" class="ctx-menu" hidden></div>
+
 </div>
+<script src="/hardchats/hub-bg.js"></script>
 <script src="/hardchats/app.js"></script>
+<script defer src="https://themes.casuconsulto.click/v1/selector.js"></script>
+<script defer src="/hardchats/appearance.js"></script>
 </body>
 </html>

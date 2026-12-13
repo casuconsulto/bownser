@@ -12,8 +12,39 @@ import time
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Tuple
 
 from .ansi_filter import classify_burst, is_single_line_art
+from .art_model import ShadowLogger, load_default_model, shadow_record
 
 logger = logging.getLogger("bouncer.burst")
+
+# Caps on the art_lines carried by a summary event, aligned with the
+# hub's ingest caps: at most 100 lines, 600 chars per line, 32k chars
+# total. burst_count always stays the true line count, even when
+# art_lines had to be truncated to fit.
+ART_LINES_MAX_LINES = 100
+ART_LINES_MAX_LINE_CHARS = 600
+ART_LINES_MAX_TOTAL_CHARS = 32_000
+
+
+def cap_art_lines(lines: List[str]) -> List[str]:
+    """
+    Raw art lines, verbatim (irc codes, leading spaces, blank lines
+    intact), truncated only to fit the caps above. A line that crosses
+    the total budget is cut at the budget; later lines are dropped.
+    """
+    capped: List[str] = []
+    total = 0
+    for line in lines[:ART_LINES_MAX_LINES]:
+        if not isinstance(line, str):
+            line = "" if line is None else str(line)
+        line = line[:ART_LINES_MAX_LINE_CHARS]
+        remaining = ART_LINES_MAX_TOTAL_CHARS - total
+        if remaining <= 0:
+            break
+        if len(line) > remaining:
+            line = line[:remaining]
+        capped.append(line)
+        total += len(line)
+    return capped
 
 
 @dataclass
@@ -39,6 +70,11 @@ class BurstManager:
         window_sec: float = 1.5,
         enabled: bool = True,
         max_burst_size: int = 100,
+        shadow_enabled: bool = False,
+        shadow_log_path: str = "logs/art-model-shadow.ndjson",
+        shadow_max_bytes: int = 10 * 1024 * 1024,
+        shadow_scorer: Optional[Callable[[List[str]], float]] = None,
+        shadow_threshold: Optional[float] = None,
     ):
         self.emit_fn = emit_fn
         self.window_sec = max(0.01, window_sec)
@@ -47,6 +83,20 @@ class BurstManager:
         self._buffers: Dict[Tuple[str, str], BurstEntry] = {}
         self._lock = asyncio.Lock()
         self._running = True
+        # Shadow model: scores and logs beside the rules, decides
+        # nothing. Any failure here disables scoring for the life of
+        # the process (logged once) and classification proceeds
+        # rules-only, byte-identical to shadow-off.
+        self.shadow_enabled = shadow_enabled
+        self._shadow_logger = (
+            ShadowLogger(shadow_log_path, max_bytes=shadow_max_bytes)
+            if shadow_enabled
+            else None
+        )
+        self._shadow_scorer = shadow_scorer
+        self._shadow_threshold = shadow_threshold
+        self._shadow_model = None
+        self._shadow_failed = False
 
     async def ingest_event(self, event_dict: Dict[str, Any]):
         """
@@ -109,6 +159,46 @@ class BurstManager:
         except Exception as exc:
             logger.error("Error in burst watcher for %s: %s", key, exc)
 
+    def _record_shadow(
+        self,
+        entry: BurstEntry,
+        lines: List[str],
+        is_art: bool,
+        reason: str,
+        conf: float,
+    ) -> None:
+        """Score + log beside the rules; never raises, never decides."""
+        if not self.shadow_enabled or self._shadow_failed:
+            return
+        try:
+            if self._shadow_scorer is not None:
+                score = float(self._shadow_scorer(lines))
+                threshold = (
+                    0.5 if self._shadow_threshold is None
+                    else float(self._shadow_threshold)
+                )
+            else:
+                if self._shadow_model is None:
+                    self._shadow_model = load_default_model()
+                score = self._shadow_model.score(lines)
+                threshold = self._shadow_model.threshold
+            if self._shadow_logger is not None:
+                self._shadow_logger.write(shadow_record(
+                    channel=entry.channel,
+                    nick=entry.nick,
+                    lines=cap_art_lines(lines),
+                    rule_is_art=is_art,
+                    rule_reason=reason,
+                    rule_confidence=conf,
+                    model_score=score,
+                    model_threshold=threshold,
+                ))
+        except Exception as exc:
+            self._shadow_failed = True
+            logger.warning(
+                "art model shadow scoring disabled after failure: %s", exc
+            )
+
     async def _evaluate_and_emit(self, entry: BurstEntry):
         events = entry.events
         if not events:
@@ -116,6 +206,7 @@ class BurstManager:
 
         lines = [ev.get("text", "") for ev in events]
         is_art, reason, conf = classify_burst(lines)
+        self._record_shadow(entry, lines, is_art, reason, conf)
 
         if is_art and len(events) >= 2:
             first = events[0]
@@ -139,6 +230,14 @@ class BurstManager:
                 "text": summary_text,
                 "is_art": True,
                 "burst_count": len(events),
+                # the collapsed lines themselves, raw as received, so
+                # the ui can render the art instead of just counting
+                # it. capped; burst_count above is the true count.
+                "art_lines": cap_art_lines(lines),
+                # ids of the collapsed events: daemon-internal, used
+                # to keep the archive index collapsed too (the ndjson
+                # log keeps the raw lines). stripped before ingest.
+                "art_ids": [ev.get("id", "") for ev in events],
                 "art_reason": reason,
                 # the collapsed block keeps its author's role, like
                 # any other message row does.

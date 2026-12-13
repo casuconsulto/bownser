@@ -76,10 +76,18 @@ class BouncerConfig:
     irc_channels: List[str] = field(default_factory=lambda: ["#test"])
 
     # API Sync settings
-    bouncer_api_base: str = "https://casuconsulto.click/api/bouncer"
+    bouncer_api_base: str = "https://hardchats.casuconsulto.click/api/bouncer"
     bouncer_api_token: str = ""
+    # bidipoqo machine bearer for the /ai command: submit + status
+    # polling (see ai_command.py); token unset = submit fails and
+    # the daemon posts the failure in channel.
+    bidipoqo_api_base: str = (
+        "https://api.casuconsulto.click/bidipoqo/api/bidipoqo"
+    )
+    bidipoqo_submit_token: Optional[str] = None
     ingest_flush_ms: int = 300
-    outbox_poll_ms: int = 1500
+    # fast/active outbox poll interval; idle backoff lives in daemon.py
+    outbox_poll_ms: int = 300
     max_history_per_chan: int = 500
     max_ingest_buffer_size: int = 5000
 
@@ -90,6 +98,11 @@ class BouncerConfig:
     burst_detection_enabled: bool = True
     burst_window_sec: float = 1.5
     burst_max_size: int = 100
+    # Shadow ansi-art model: scores + logs beside the rules, never
+    # decides. Set ART_MODEL_SHADOW_ENABLED=false to disable instantly.
+    art_model_shadow_enabled: bool = True
+    art_model_shadow_log_path: str = "logs/art-model-shadow.ndjson"
+    art_model_shadow_max_bytes: int = 10 * 1024 * 1024
 
     # Cold Archival settings
     archive_to_drive: bool = False
@@ -145,17 +158,31 @@ class BouncerConfig:
             irc_sasl_pass=get_val("IRC_SASL_PASS"),
             irc_channels=channels,
             bouncer_api_base=get_val(
-                "BOUNCER_API_BASE", "https://casuconsulto.click/api/bouncer"
+                "BOUNCER_API_BASE", "https://hardchats.casuconsulto.click/api/bouncer"
             ).rstrip("/"),
             bouncer_api_token=get_val("BOUNCER_API_TOKEN", "") or "",
+            bidipoqo_api_base=get_val(
+                "BIDIPOQO_API_BASE",
+                "https://api.casuconsulto.click/bidipoqo/api/bidipoqo",
+            ).rstrip("/"),
+            bidipoqo_submit_token=get_val("BIDIPOQO_SUBMIT_TOKEN"),
             ingest_flush_ms=parse_int(get_val("INGEST_FLUSH_MS"), 300),
-            outbox_poll_ms=parse_int(get_val("OUTBOX_POLL_MS"), 1500),
+            outbox_poll_ms=parse_int(get_val("OUTBOX_POLL_MS"), 300),
             max_history_per_chan=parse_int(get_val("MAX_HISTORY_PER_CHAN"), 500),
             max_ingest_buffer_size=parse_int(get_val("MAX_INGEST_BUFFER_SIZE"), 5000),
             irc_send_delay_ms=parse_int(get_val("IRC_SEND_DELAY_MS"), 700),
             burst_detection_enabled=parse_bool(get_val("BURST_DETECTION_ENABLED"), True),
             burst_window_sec=parse_float(get_val("BURST_WINDOW_SEC"), 1.5),
             burst_max_size=parse_int(get_val("BURST_MAX_SIZE"), 100),
+            art_model_shadow_enabled=parse_bool(
+                get_val("ART_MODEL_SHADOW_ENABLED"), True
+            ),
+            art_model_shadow_log_path=get_val(
+                "ART_MODEL_SHADOW_LOG_PATH", "logs/art-model-shadow.ndjson"
+            ) or "logs/art-model-shadow.ndjson",
+            art_model_shadow_max_bytes=parse_int(
+                get_val("ART_MODEL_SHADOW_MAX_BYTES"), 10 * 1024 * 1024
+            ),
             archive_to_drive=parse_bool(get_val("ARCHIVE_TO_DRIVE"), False),
             archive_flush_interval_sec=parse_int(
                 get_val("ARCHIVE_FLUSH_INTERVAL_SEC"), 3600

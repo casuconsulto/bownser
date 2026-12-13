@@ -51,7 +51,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg.irc_port, 6697)
         self.assertTrue(cfg.irc_tls)
         self.assertEqual(cfg.ingest_flush_ms, 300)
-        self.assertEqual(cfg.outbox_poll_ms, 1500)
+        self.assertEqual(cfg.outbox_poll_ms, 300)
         self.assertEqual(cfg.irc_send_delay_ms, 700)
         self.assertFalse(cfg.archive_to_drive)
 

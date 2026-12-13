@@ -11,12 +11,21 @@ import random
 import time
 from typing import Any, Dict, List, Optional, Set
 
+from .ai_command import (
+    echo_line,
+    parse_ai_command,
+    poll_ai_answer,
+    split_answer_lines,
+    submit_ai_task,
+    tagged_line,
+)
 from .archiver import DriveArchiver, NdjsonLogger
 from .burst import BurstManager
 from .channel_state import ChannelState
 from .config import BouncerConfig
 from .http_client import BouncerApiClient
 from .irc import IrcClient, IrcEvent
+from .now_playing import fetch_now_playing, format_np, parse_np_command
 from .send_queue import OutboundMessage, SendQueue
 
 logger = logging.getLogger("bouncer.daemon")
@@ -26,6 +35,51 @@ logger = logging.getLogger("bouncer.daemon")
 # 30s leaves margin on a slow post without spamming the api.
 HEARTBEAT_INTERVAL_SEC = 30
 
+# pause between the "ai task: ..." echo line and the answer lines, so
+# the echo lands (and reads) before the result follows it.
+AI_POST_GAP_SEC = 2.0
+
+# outbox poll cadence (dec 11 2026 latency fix; oz: "FIX IT" x6).
+# measured before: send -> daemon machine-submit ~4.5s, of which the
+# poll sleep alone averaged ~2.25s (1500ms base ramping +300ms/poll to
+# a 3000ms idle ceiling, sleep-then-poll serial) plus ~0.7s request
+# time with a fresh TLS handshake per poll. each poll is one hub
+# serverless invocation + one KV LRANGE, so constant 300ms polling
+# would cost ~290k function+KV calls/day for a queue that is empty
+# almost always; long-polling would fix latency AND load but needs a
+# hub api change + deploy (deploy budget). chosen: poll at the fast
+# interval (OUTBOX_POLL_MS, default 300ms, period-based so request
+# time overlaps the interval instead of adding to it) for
+# OUTBOX_ACTIVITY_WINDOW_SEC after any chat activity -- /ai and plain
+# sends are typed while chatting, so the window catches them -- then
+# ramp to the idle ceiling. named cost: a cold send after >180s of
+# total silence still waits up to ~2.5s + request time.
+OUTBOX_ACTIVITY_WINDOW_SEC = 180.0
+OUTBOX_IDLE_MAX_SEC = 2.5
+OUTBOX_IDLE_RAMP_SEC = 0.4
+
+
+def next_outbox_interval(
+    now: float,
+    last_activity: float,
+    idle_interval: float,
+    fast_interval: float,
+) -> float:
+    """Poll interval for the next outbox cycle.
+
+    Inside the activity window: the fast interval, and the idle ramp
+    resets (caller stores the returned value as the new idle_interval
+    only when outside the window -- see _outbox_poll_loop). Outside:
+    ramp up by OUTBOX_IDLE_RAMP_SEC per poll to the idle ceiling.
+    Pure function so the cadence is unit-testable without the loop.
+    """
+    if now - last_activity <= OUTBOX_ACTIVITY_WINDOW_SEC:
+        return fast_interval
+    return min(
+        max(fast_interval, OUTBOX_IDLE_MAX_SEC),
+        max(fast_interval, idle_interval) + OUTBOX_IDLE_RAMP_SEC,
+    )
+
 
 class BouncerDaemon:
     def __init__(self, config: BouncerConfig):
@@ -33,11 +87,22 @@ class BouncerDaemon:
         self._running = False
         self._shutdown_event = asyncio.Event()
 
-        # HTTP API client
+        # HTTP API clients: ingest/ack on one keep-alive connection,
+        # outbox polling on its own, so a slow ingest post can never
+        # queue ahead of a poll and re-add the latency the fast
+        # cadence exists to remove.
         self.api_client = BouncerApiClient(
             api_base=self.config.bouncer_api_base,
             api_token=self.config.bouncer_api_token,
         )
+        self.outbox_client = BouncerApiClient(
+            api_base=self.config.bouncer_api_base,
+            api_token=self.config.bouncer_api_token,
+        )
+        # last chat activity (monotonic): drives the fast outbox
+        # cadence. starts at "now" so a fresh daemon polls fast while
+        # channels join and first traffic lands.
+        self._last_activity = time.monotonic()
 
         # Local NDJSON logger
         self.ndjson_logger = NdjsonLogger(log_dir=self.config.log_dir)
@@ -96,15 +161,39 @@ class BouncerDaemon:
             window_sec=self.config.burst_window_sec,
             enabled=self.config.burst_detection_enabled,
             max_burst_size=self.config.burst_max_size,
+            shadow_enabled=self.config.art_model_shadow_enabled,
+            shadow_log_path=self.config.art_model_shadow_log_path,
+            shadow_max_bytes=self.config.art_model_shadow_max_bytes,
         )
 
         # Background tasks
         self._tasks: List[asyncio.Task] = []
 
+        # /ai poll-and-post tasks (one per submitted job, up to the
+        # ~10min poll timeout). Tracked so shutdown cancels them and
+        # tests can await them; each removes itself when done.
+        self._ai_tasks: Set[asyncio.Task] = set()
+
     async def _append_to_ingest_buffer(self, events: List[Dict[str, Any]]):
         """Append evaluated events to inbound buffer under lock."""
         if not events:
             return
+        # Art summaries also go to the NDJSON log. The raw lines were
+        # already logged individually as they arrived (step 4 in
+        # _handle_irc_event), but the summary itself only existed on
+        # the ingest path, so the archive could never serve art_lines
+        # for scrollback. Appending it here — with art_ids naming the
+        # collapsed raw events — lets the archive importer collapse
+        # its index to the summary while the log keeps every raw line.
+        # art_ids is daemon-internal: stripped from the ingest copy.
+        ingest_events = []
+        for ev in events:
+            if ev.get("art_lines"):
+                await self.ndjson_logger.log_event(ev)
+            if "art_ids" in ev:
+                ev = {k: v for k, v in ev.items() if k != "art_ids"}
+            ingest_events.append(ev)
+        events = ingest_events
         async with self._ingest_lock:
             for ev in events:
                 if len(self._ingest_buffer) == self._ingest_buffer.maxlen:
@@ -117,6 +206,11 @@ class BouncerDaemon:
     async def _handle_irc_event(self, event: IrcEvent):
         """Called whenever the IRC client parses an event."""
         event_dict = event.to_dict()
+        # chat lines count as activity for the outbox cadence;
+        # membership/ping noise does not, or the fast window would
+        # never close in a channel with joins and parts.
+        if event_dict.get("type") in ("privmsg", "action", "notice"):
+            self._last_activity = time.monotonic()
 
         # 1. Membership state first: every join/part/quit/nick/kick/
         # mode/names event updates the user list, whether or not it
@@ -137,7 +231,18 @@ class BouncerDaemon:
                 (event_dict.get("text") or "").strip(),
             )
 
-        # 2. Role prefix, frozen at receipt: a message from an op
+        # 2. Direct messages have no channel: the conversation IS the
+        # sender. Without this the api drops the event (normalizeEvent
+        # needs a channel), so an inbound dm never reached the ui at
+        # all. Only privmsg/action are tagged — a notice dm (nickserv
+        # and friends) stays channel-less and dropped, as before, or
+        # every service notice would open a conversation.
+        if event_dict.get("type") in ("privmsg", "action") and not event_dict.get("channel"):
+            sender = event_dict.get("nick") or ""
+            if sender:
+                event_dict["channel"] = sender
+
+        # 3. Role prefix, frozen at receipt: a message from an op
         # shows @nick the way a normal irc client shows it, even if
         # the nick is deopped later — the stored row keeps the role
         # its author had when it arrived. Only chat lines carry one;
@@ -147,20 +252,21 @@ class BouncerDaemon:
                 event_dict.get("channel") or "", event_dict.get("nick") or ""
             )
 
-        # 3. Non-blocking disk NDJSON append (the enriched event,
+        # 4. Non-blocking disk NDJSON append (the enriched event,
         # prefix included, so the cold log matches what the ui shows).
         await self.ndjson_logger.log_event(event_dict)
 
-        # 4. NAMES replies are state only, never log lines: a 353
+        # 5. NAMES replies are state only, never log lines: a 353
         # carries the whole user list, not a message anyone wrote.
         if event_dict.get("type") in ("names", "names_end"):
             return
 
-        # 5. Route through burst detector & ANSI art reducer before API ingestion
+        # 6. Route through burst detector & ANSI art reducer before API ingestion
         await self.burst_manager.ingest_event(event_dict)
 
     async def _handle_outbound_echo(self, msg: OutboundMessage, line: str):
         """Echo sent outbound lines into local logger and ingest stream."""
+        self._last_activity = time.monotonic()
         # Synthesize echo event
         now = time.time()
         echo_type = "action" if msg.kind == "action" else "privmsg"
@@ -274,30 +380,208 @@ class BouncerDaemon:
             # so no membership change is ever silently dropped.
             self._users_dirty = False
 
+    async def _handle_np_command(self, mid: str, channel: str, text: str):
+        """Run a consumed /np command: fetch now-playing and send the line.
+
+        The command message itself is acked so it leaves the outbox; the
+        result line goes out as a fresh message (id "" so the queue never
+        acks a phantom id). Nothing playing, or an unreachable endpoint,
+        means silence — no message, no error.
+        """
+        try:
+            with_link = parse_np_command(text)
+            data = await fetch_now_playing()
+            line = format_np(data, bool(with_link))
+            if line:
+                self.send_queue.enqueue(
+                    OutboundMessage(id="", channel=channel, text=line, kind="privmsg")
+                )
+                logger.info("np: sent now-playing line to %s", channel)
+            else:
+                logger.info("np: nothing playing, staying silent")
+        except Exception as exc:
+            logger.warning("np: command failed: %s", exc)
+        finally:
+            try:
+                await self.api_client.ack([mid])
+            except Exception as exc:
+                logger.warning("np: ack failed for %s: %s", mid, exc)
+            self._in_flight_ids.discard(mid)
+
+    async def _handle_ai_command(self, mid: str, channel: str, text: str):
+        """Run a consumed /ai command: submit, ack, poll+post separately.
+
+        The prompt never reaches IRC as chat. The worker only answers
+        (details.answer/summary -- see ai_command); the daemon polls
+        the job status and posts the echo line, a 2s pause, then the
+        answer to the originating channel itself. That polling runs as
+        its own task: the outbox item is acked (and dropped from
+        in-flight) right after submit, not held for the ~10min poll.
+        A failed submit is reported in channel the same way (echo,
+        pause, failure line) instead of silence. A bare /ai (empty
+        prompt) is still consumed silently and logged.
+        """
+        prompt = ""
+        job_id = None
+        submit_error = None
+        try:
+            prompt = parse_ai_command(text) or ""
+            if not prompt:
+                logger.info("ai: empty /ai prompt in %s, consumed silently", channel)
+            elif not channel:
+                logger.warning("ai: /ai with no channel, not submitting")
+            else:
+                job_id, submit_error = await submit_ai_task(
+                    self.config.bidipoqo_api_base,
+                    self.config.bidipoqo_submit_token,
+                    channel,
+                    prompt,
+                )
+                if job_id:
+                    logger.info(
+                        "ai: submitted /ai from %s as bidipoqo job %s",
+                        channel,
+                        job_id,
+                    )
+                else:
+                    logger.warning(
+                        "ai: submit failed for %s: %s", channel, submit_error
+                    )
+        except Exception as exc:
+            logger.warning("ai: command failed: %s", exc)
+            if prompt and channel and not job_id and submit_error is None:
+                submit_error = f"couldn't submit that task: {exc}"
+        finally:
+            try:
+                await self.api_client.ack([mid])
+            except Exception as exc:
+                logger.warning("ai: ack failed for %s: %s", mid, exc)
+            self._in_flight_ids.discard(mid)
+        # ack is done; reporting happens in a separate task so a long
+        # poll never holds the outbox item.
+        if prompt and channel and job_id:
+            self._spawn_ai_task(self._poll_and_post_ai(channel, prompt, job_id))
+        elif prompt and channel and submit_error:
+            failure = submit_error
+            if not failure.lower().startswith("couldn't"):
+                failure = f"couldn't submit that task ({failure})"
+            self._spawn_ai_task(self._post_ai_result(channel, prompt, failure))
+
+    def _spawn_ai_task(self, coro):
+        """Track an /ai poll/post task; it removes itself when done."""
+        task = asyncio.create_task(coro)
+        self._ai_tasks.add(task)
+        task.add_done_callback(self._ai_tasks.discard)
+        return task
+
+    async def _poll_and_post_ai(self, channel: str, prompt: str, job_id: str):
+        """Poll a submitted /ai job, then post echo + answer/failure."""
+        try:
+            answer = await poll_ai_answer(
+                self.config.bidipoqo_api_base,
+                self.config.bidipoqo_submit_token,
+                job_id,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("ai: polling job %s failed: %s", job_id, exc)
+            answer = f"couldn't check on that task: {exc}"
+        await self._post_ai_result(channel, prompt, answer)
+
+    async def _post_ai_result(self, channel: str, prompt: str, answer: str):
+        """Post "ai task: <prompt>", pause 2s, then the answer lines.
+
+        The echo line carries no " -- tacitus" tag: it is oz's own
+        query, not tacitus output (oz, dec 11 2026). Answer/failure
+        lines keep the tag (tagged_line/split_answer_lines append it
+        without doubling). Fresh messages (id "" so the queue never
+        acks a phantom id), like /np.
+        """
+        try:
+            self.send_queue.enqueue(
+                OutboundMessage(
+                    id="",
+                    channel=channel,
+                    text=echo_line(prompt),
+                    kind="privmsg",
+                )
+            )
+            await asyncio.sleep(AI_POST_GAP_SEC)
+            lines = split_answer_lines(answer)
+            if not lines:
+                lines = [tagged_line("that task came back with no answer")]
+            for line in lines:
+                self.send_queue.enqueue(
+                    OutboundMessage(id="", channel=channel, text=line, kind="privmsg")
+                )
+            logger.info(
+                "ai: posted result to %s (%d line(s))", channel, len(lines)
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("ai: posting result to %s failed: %s", channel, exc)
+
     async def _outbox_poll_loop(self):
         """
-        Poll GET /outbox on a timer with adaptive idle backoff.
-        Base: OUTBOX_POLL_MS (e.g. 1500ms) -> Max: 3000ms when idle.
+        Poll GET /outbox activity-aware (see OUTBOX_* constants):
+        fast interval (OUTBOX_POLL_MS, default 300ms) inside the
+        activity window, ramping to the 2.5s idle ceiling outside it.
+        Period-based: the interval is measured from poll start, so
+        request time overlaps it instead of stacking on top -- the old
+        sleep-then-poll serial loop made every cycle sleep + ~0.7s
+        request, which is how a 1.5-3s cadence produced a ~4.5s leg.
         """
-        base_delay = max(0.2, self.config.outbox_poll_ms / 1000.0)
-        max_delay = max(base_delay, 3.0)
-        current_delay = base_delay
+        fast_interval = max(0.1, self.config.outbox_poll_ms / 1000.0)
+        idle_interval = fast_interval
 
         while self._running:
+            cycle_start = time.monotonic()
             try:
-                await asyncio.sleep(current_delay)
-
                 # Skip polling if IRC socket is not ready to send
                 if not self.irc_client.is_connected:
+                    await asyncio.sleep(fast_interval)
                     continue
 
-                items = await self.api_client.get_outbox()
+                items = await self.outbox_client.get_outbox()
                 if items:
-                    current_delay = base_delay  # Reset delay when active
+                    # something was queued: oz is at the keyboard,
+                    # keep the fast window open and reset the ramp.
+                    self._last_activity = time.monotonic()
+                    idle_interval = fast_interval
                     new_msgs: List[OutboundMessage] = []
                     for item in items:
                         mid = str(item.get("id", ""))
                         if not mid or mid in self._in_flight_ids:
+                            continue
+
+                        # slash commands are consumed here, never sent as chat
+                        text = str(item.get("text") or "")
+                        kind = str(item.get("kind") or "privmsg")
+                        # the ui sends kind "message" for normal chat lines
+                        # (and "privmsg" is accepted too); anything else
+                        # (action/join/part/raw) is never a slash command.
+                        if kind in ("privmsg", "message") and parse_np_command(text) is not None:
+                            self._in_flight_ids.add(mid)
+                            asyncio.create_task(
+                                self._handle_np_command(
+                                    mid, str(item.get("channel", "")), text
+                                )
+                            )
+                            continue
+
+                        # /ai is consumed too: relayed to a tacitus worker
+                        # via bidipoqo, never sent to IRC as chat (the
+                        # worker only answers; the daemon polls the job
+                        # and posts "ai task: ..." + the answer itself).
+                        if kind in ("privmsg", "message") and parse_ai_command(text) is not None:
+                            self._in_flight_ids.add(mid)
+                            asyncio.create_task(
+                                self._handle_ai_command(
+                                    mid, str(item.get("channel", "")), text
+                                )
+                            )
                             continue
 
                         self._in_flight_ids.add(mid)
@@ -315,15 +599,20 @@ class BouncerDaemon:
                     if new_msgs:
                         logger.info("Enqueued %d messages from outbox", len(new_msgs))
                         self.send_queue.enqueue_many(new_msgs)
-                else:
-                    # Adaptive idle backoff: gradually increment up to max_delay
-                    current_delay = min(max_delay, current_delay + 0.3)
-
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 logger.error("Error in outbox poll loop: %s", exc)
-                current_delay = max_delay
+                idle_interval = OUTBOX_IDLE_MAX_SEC
+
+            interval = next_outbox_interval(
+                time.monotonic(), self._last_activity,
+                idle_interval, fast_interval,
+            )
+            if interval > fast_interval:
+                idle_interval = interval
+            elapsed = time.monotonic() - cycle_start
+            await asyncio.sleep(max(0.0, interval - elapsed))
 
     async def _irc_supervisor_loop(self):
         """
@@ -404,13 +693,15 @@ class BouncerDaemon:
         self._running = False
         self._shutdown_event.set()
 
-        # Cancel background tasks
-        for task in self._tasks:
+        # Cancel background tasks (including any /ai polls still
+        # waiting on a worker -- shutdown does not wait out the poll)
+        for task in list(self._tasks) + list(self._ai_tasks):
             if not task.done():
                 task.cancel()
 
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
+        await asyncio.gather(*list(self._ai_tasks), return_exceptions=True)
 
         # Stop send queue
         await self.send_queue.stop()

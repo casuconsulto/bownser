@@ -1,20 +1,59 @@
 /* bouncer — direction 04: true black, phosphor green + p4 amber, neon trio.
-   system stacks only, no google fonts, no external assets. */
+   no google fonts: webfonts are self-hosted in ./fonts/ (wtfpl +
+   nerd fonts). the one external load is the shared theme selector
+   (themes.casuconsulto.click, progressive enhancement). */
+
+/* font faces + per-font stacks live in fonts.css (generated); theme
+   colors live in themes.css (vendored from ozmos343/themes through
+   adapters/hardchats.json). this file holds the base phosphor
+   palette, the layout, and the theme reskins — a theme is a visual
+   language (chrome, borders, textures, motion), not a recolor. the
+   hub's living-background layers live in hub-bg.css. theme state
+   itself is the shared selector's (appearance.js). */
 
 :root {
-  --bg: #050505;
-  --pane: #0a0a0a;
-  --pane2: #101010;
-  --line: #1e2b20;
-  --text: #c9e8cf;
-  --muted: #6f8a74;
-  --green: #39ff6a;
+  --bg: #020a04;
+  --pane: #04150a;
+  --pane2: #03130a;
+  --line: #123d20;
+  --text: #b9ffc9;
+  --muted: #5da873;
+  --green: #00ff66;
   --amber: #ffb000;
-  --pink: #ff2e88;
-  --cyan: #22d3ee;
-  --red: #ff5555;
+  --pink: #ff5d5d;
+  --cyan: #00e5a0;
+  --red: #ff5d5d;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* own-message body + text on the green buttons. themes override both
+     (themes.css) so they stay readable on light grounds too. */
+  --out: color-mix(in srgb, var(--amber) 55%, var(--text));
+  --on-green: #020a04;
+  /* canonical --theme-* aliases: selector.css tints itself from the
+     canonical tokens only, and the vendored themes.css speaks
+     hardchats names (adapter output), so alias canonical -> local.
+     structure tokens (--theme-radius-card etc) come from themes.css
+     itself, per theme. */
+  --theme-background: var(--bg);
+  --theme-surface: var(--pane);
+  --theme-surface-raised: var(--pane2);
+  --theme-separator: var(--line);
+  --theme-border: var(--line);
+  --theme-border-strong: var(--line);
+  --theme-dim: var(--muted);
+  --theme-text: var(--text);
+  --theme-muted: var(--muted);
+  --theme-positive: var(--green);
+  --theme-warning: var(--amber);
+  --theme-attention: var(--pane2);
+  --theme-highlight: var(--pink);
+  --theme-info: var(--cyan);
+  --theme-danger: var(--red);
+  --theme-tint: var(--pane2);
+  --theme-tint-active: var(--pane2);
+  --theme-on-positive: var(--on-green);
+  --theme-on-info: var(--bg);
+  --theme-on-highlight: var(--bg);
 }
 
 * { box-sizing: border-box; }
@@ -30,7 +69,13 @@ body {
   background: repeating-linear-gradient(0deg, rgba(255,255,255,.025) 0 1px, transparent 1px 3px);
   opacity: .5;
 }
-.wrap { max-width: 1100px; margin: 0 auto; padding: 18px 16px 28px; position: relative; z-index: 1; }
+/* the app fills the viewport: header on top, chat taking the rest, so
+   the log stretches to the bottom instead of ending at 60vh and
+   leaving a dead gap above the composer. height (not just min-height)
+   must be definite: with min-height alone the whole chain stays
+   content-sized, flex:1 and the 1fr row resolve against content, and
+   a long log / 43-user list pushes the composer below the fold. */
+.wrap { max-width: 1100px; margin: 0 auto; padding: 18px 16px 28px; position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
 
 .top {
   display: flex; align-items: baseline; justify-content: space-between;
@@ -54,7 +99,7 @@ h1 { margin: 0; font-size: 22px; letter-spacing: .04em; color: var(--green); fon
 
 button, input { font-family: var(--sans); font-size: 14px; }
 button {
-  background: var(--green); color: #04140a; border: 0; border-radius: 4px;
+  background: var(--green); color: var(--on-green); border: 0; border-radius: 4px;
   padding: 8px 14px; font-weight: 700; cursor: pointer;
 }
 button:hover { filter: brightness(1.15); }
@@ -86,11 +131,18 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .hint { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .error { color: var(--red); font-size: 13px; }
 
-/* app layout */
-.app { display: grid; grid-template-columns: 210px 1fr 200px; gap: 14px; min-height: 60vh; }
+/* app layout: two columns — conversations on the left, chat on the
+   right. the user list used to be a third column, and its height
+   stretched the whole grid, leaving dead space under the composer.
+   it now lives inside the chat pane, on the right of the log. */
+/* the row is clamped to the app's height (the viewport remainder), so
+   nothing in the app can push past the viewport: the log and the user
+   list scroll inside it instead. without this the auto row sized to
+   content and the scroll rules never engaged. */
+.app { display: grid; grid-template-columns: 210px 1fr; grid-template-rows: minmax(0, 1fr); gap: 14px; flex: 1; min-height: 0; }
 .channels {
   border: 1px solid var(--line); border-radius: 6px; background: var(--pane);
-  display: flex; flex-direction: column; overflow: hidden; min-height: 300px;
+  display: flex; flex-direction: column; overflow: hidden; min-height: 0;
 }
 .chan-head {
   font-family: var(--mono); font-size: 12px; color: var(--muted);
@@ -105,17 +157,112 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 }
 .chan-list li button:hover { background: var(--pane2); }
 .chan-list li.active button { background: var(--pane2); color: var(--green); border-left: 2px solid var(--green); }
+/* a privmsg conversation is a bare nick, not a channel: cyan, not
+   green, so the two never read the same at a glance. */
+.chan-list li.dm button { color: var(--cyan); }
+.chan-list li.dm.active button { color: var(--cyan); border-left-color: var(--cyan); }
 .chan-list .none { color: var(--muted); font-size: 13px; padding: 8px 12px; }
+
+/* right-click menu on the conversation list. fixed, so cursor coords
+   place it directly; built fresh on every open, so a stale action
+   can never outlive the row it came from. */
+.ctx-menu {
+  position: fixed; z-index: 60; min-width: 150px;
+  background: var(--pane2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 0;
+}
+.ctx-menu[hidden] { display: none; }
+.ctx-menu button {
+  display: block; width: 100%; text-align: left; background: none;
+  color: var(--text); border: 0; border-radius: 0; padding: 8px 12px;
+  font-family: var(--mono); font-size: 13px; font-weight: 400; cursor: pointer;
+}
+.ctx-menu button:hover { background: var(--pane); color: var(--green); }
+
+/* settings panel: popover under the header, right-aligned, same pane +
+   border as the context menu; holds the shared theme selector.
+   toggled by the ⚙ button. */
+.settings {
+  position: absolute; top: 64px; right: 16px; z-index: 60;
+  /* the shared selector's cards want room (220px floor each); the
+     panel scrolls internally so it stays usable at phone width. */
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 90px); overflow-y: auto;
+  background: var(--pane2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 12px;
+  font-family: var(--mono); font-size: 13px;
+}
+.settings[hidden] { display: none; }
+.settings [hidden] { display: none; }
+.settings .note {
+  font-family: var(--mono); font-size: 11px; line-height: 1.5;
+  color: var(--muted); margin: 8px 0 0;
+}
+/* archive search panel: popover under the header, same pane + border
+   as settings. results scroll inside it; the panel never pushes the
+   one-viewport phone layout around. */
+.search-panel {
+  position: absolute; top: 64px; right: 16px; z-index: 60;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 90px); overflow-y: auto;
+  background: var(--pane2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 12px;
+  font-family: var(--mono); font-size: 13px;
+}
+.search-panel[hidden] { display: none; }
+.search-form { display: flex; gap: 6px; }
+.search-form input { flex: 1; min-width: 0; min-height: 44px; font-family: var(--mono); }
+.search-form button { min-height: 44px; }
+.search-form #searchClose { flex: 0 0 auto; padding: 4px 12px; font-size: 16px; }
+.search-scope { display: flex; gap: 6px; margin-top: 8px; }
+.search-scope button {
+  flex: 1; min-height: 44px; padding: 8px 10px;
+  background: none; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 4px;
+  font-family: var(--mono); font-size: 12.5px; font-weight: 400; cursor: pointer;
+}
+.search-scope button:hover { color: var(--text); filter: none; }
+.search-scope button[aria-pressed="true"] {
+  color: var(--green); border-color: var(--green);
+  background: var(--pane);
+}
+.search-status { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; }
+.search-results { display: flex; flex-direction: column; margin-top: 6px; }
+.search-result {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  width: 100%; min-height: 44px; padding: 8px 10px;
+  background: none; color: var(--text); border: 0;
+  border-top: 1px solid var(--line); border-radius: 0;
+  text-align: left; font-weight: 400; cursor: pointer;
+}
+.search-result:hover { background: var(--pane); filter: none; }
+.search-result .sr-meta { font-size: 11.5px; color: var(--muted); }
+.search-result .sr-meta .sr-chan { color: var(--green); }
+.search-result .sr-meta .sr-nick { color: var(--cyan); font-weight: 700; }
+.search-result .sr-text { font-size: 13px; overflow-wrap: anywhere; }
+.search-result mark {
+  background: color-mix(in srgb, var(--amber) 45%, transparent);
+  color: var(--text); padding: 0 1px;
+}
+.search-more { width: 100%; min-height: 44px; margin-top: 8px; }
 .join { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
 .join input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; }
 .join button { padding: 8px 11px; }
 
 .chat {
   border: 1px solid var(--line); border-radius: 6px; background: var(--pane);
-  display: flex; flex-direction: column; min-height: 300px; overflow: hidden;
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
 }
+/* the log and the user list share one row inside the chat pane: the
+   log takes the space, the list takes a fixed 200px on the right.
+   the list scrolls on its own, so a long membership never stretches
+   the pane — that was the old third column's whole problem. */
+.chat-main { display: flex; flex: 1; min-height: 0; }
+.log-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .log {
-  flex: 1; overflow-y: auto; padding: 10px 12px; min-height: 280px; max-height: 62vh;
+  /* was max-height: 62vh — on a tall window the log stopped growing
+     while the pane kept going, leaving a dead gap above the composer. */
+  flex: 1; overflow-y: auto; padding: 10px 12px; min-height: 0;
   font-family: var(--mono); font-size: 13.5px; line-height: 1.55;
 }
 .msg { padding: 1px 0; overflow-wrap: anywhere; cursor: pointer; }
@@ -127,15 +274,152 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .msg .mprefix.tier-voice { color: var(--pink); }
 .msg .mprefix.tier-owner, .msg .mprefix.tier-admin { color: var(--amber); }
 .msg .body { color: var(--text); }
-.msg .body a { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+/* :where keeps this at element specificity, so a colored link's
+   .irc-fg-N class wins over the default link color. */
+:where(.msg .body) a { color: var(--cyan); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .msg.action .ts, .msg.action .nick, .msg.action .body { color: var(--pink); font-style: italic; }
 .msg.out .nick { color: var(--amber); }
-.msg.out .body { color: #ffe1a8; }
+.msg.out .body { color: var(--out); }
 .msg.out.pending { opacity: .55; }
 .msg.out.pending .body::after { content: " …"; color: var(--muted); }
 .msg.sys { color: var(--muted); font-style: italic; }
 .msg.sys .body { color: var(--muted); }
+/* a slash-command echo (» /np): a system line, not a chat message.
+   same muted italic treatment as the other system lines — the » is
+   the marker, no second visual language. */
+.msg.cmd .body { color: var(--muted); }
+/* irc formatting (full color everywhere): the mirc 0-15 palette as
+   vars, hues faithful to the classic table with the darkest slots
+   (navy, maroon, purple) lifted enough to read on the dark panes;
+   the art viewer reuses the same vars on its black ground. a
+   subtle shadow under colored log/search text keeps white/yellow
+   legible on the light terminal palettes. --irc-default-fg/bg name
+   what "default" means per surface, for reverse video: theme text
+   on the pane in the log and search, white on black in the viewer. */
+:root {
+  --irc-0: #ffffff; --irc-1: #000000; --irc-2: #2b4bd8; --irc-3: #00a000;
+  --irc-4: #ff2a2a; --irc-5: #b03030; --irc-6: #c030c0; --irc-7: #fc7f00;
+  --irc-8: #ffe600; --irc-9: #00e639; --irc-10: #00a8a8; --irc-11: #00e5ff;
+  --irc-12: #5b8cff; --irc-13: #ff4dff; --irc-14: #8a8a8a; --irc-15: #d2d2d2;
+}
+.msg .body, .sr-text { --irc-default-fg: var(--text); --irc-default-bg: var(--pane); }
+.irc-fg-0 { color: var(--irc-0); } .irc-bg-0 { background-color: var(--irc-0); }
+.irc-fg-1 { color: var(--irc-1); } .irc-bg-1 { background-color: var(--irc-1); }
+.irc-fg-2 { color: var(--irc-2); } .irc-bg-2 { background-color: var(--irc-2); }
+.irc-fg-3 { color: var(--irc-3); } .irc-bg-3 { background-color: var(--irc-3); }
+.irc-fg-4 { color: var(--irc-4); } .irc-bg-4 { background-color: var(--irc-4); }
+.irc-fg-5 { color: var(--irc-5); } .irc-bg-5 { background-color: var(--irc-5); }
+.irc-fg-6 { color: var(--irc-6); } .irc-bg-6 { background-color: var(--irc-6); }
+.irc-fg-7 { color: var(--irc-7); } .irc-bg-7 { background-color: var(--irc-7); }
+.irc-fg-8 { color: var(--irc-8); } .irc-bg-8 { background-color: var(--irc-8); }
+.irc-fg-9 { color: var(--irc-9); } .irc-bg-9 { background-color: var(--irc-9); }
+.irc-fg-10 { color: var(--irc-10); } .irc-bg-10 { background-color: var(--irc-10); }
+.irc-fg-11 { color: var(--irc-11); } .irc-bg-11 { background-color: var(--irc-11); }
+.irc-fg-12 { color: var(--irc-12); } .irc-bg-12 { background-color: var(--irc-12); }
+.irc-fg-13 { color: var(--irc-13); } .irc-bg-13 { background-color: var(--irc-13); }
+.irc-fg-14 { color: var(--irc-14); } .irc-bg-14 { background-color: var(--irc-14); }
+.irc-fg-15 { color: var(--irc-15); } .irc-bg-15 { background-color: var(--irc-15); }
+.irc-fg-default-bg { color: var(--irc-default-bg); }
+.irc-bg-default-fg { background-color: var(--irc-default-fg); }
+.irc-b { font-weight: 700; }
+.irc-i { font-style: italic; }
+.irc-u { text-decoration-line: underline; text-underline-offset: 2px; }
+.irc-s { text-decoration-line: line-through; }
+.irc-u.irc-s { text-decoration-line: underline line-through; }
+.irc-mono { font-family: var(--mono); }
+.msg .body [class*="irc-fg-"], .sr-text [class*="irc-fg-"] {
+  text-shadow: 0 1px 1px rgba(0, 0, 0, .55);
+}
+/* a collapsed ansi art burst: the summary body is the link into
+   the viewer. a full 44px tap target, dotted underline so it
+   reads as "tap to view" without shouting over the summary's own
+   colors (formatted spans inside keep theirs). */
+.msg .body a.art-link {
+  display: inline-flex; align-items: center; min-height: 44px;
+  padding: 10px 8px; margin: -6px 0;
+  color: var(--cyan); text-decoration: underline dotted;
+  text-underline-offset: 3px; cursor: pointer; border-radius: 4px;
+}
+.msg .body a.art-link:hover { background: var(--pane2); }
+.msg .body a.art-link:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+/* ansi art viewer: fixed overlay, just the block on black. the
+   font size is set by app.js from the widest visible line (floor
+   8px, so very wide art scrolls sideways); tall art scrolls
+   vertically inside the pre. the × floats over the corner. */
+.art-viewer {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; align-items: center; justify-content: center;
+  padding: 12px; background: rgba(0, 0, 0, .85);
+}
+.art-viewer[hidden] { display: none; }
+.art-viewer-panel {
+  position: relative; display: flex;
+  max-width: min(96vw, 1100px); max-height: calc(100dvh - 24px);
+  background: #000; border: 1px solid var(--line); border-radius: 6px;
+}
+.art-viewer-pre {
+  --irc-default-fg: #ffffff; --irc-default-bg: #000000;
+  margin: 0; padding: 14px 16px; overflow: auto;
+  min-width: 0; max-width: 100%; max-height: calc(100dvh - 24px);
+  background: #000; color: #ffffff;
+  font-family: var(--mono); line-height: 1.12;
+  white-space: pre; letter-spacing: 0;
+}
+/* vertical padding on inline spans paints the bg through the
+   line-height gap, so colored rows meet instead of striping. */
+.art-viewer-pre span { padding: .07em 0; }
+.art-viewer-pre:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+.art-viewer-close {
+  position: absolute; top: 6px; right: 6px; z-index: 2;
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+  padding: 0; font-size: 22px; line-height: 1;
+  background: rgba(0, 0, 0, .65); color: #ffffff;
+  border: 1px solid #444444; border-radius: 4px; cursor: pointer;
+}
+.art-viewer-close:hover { filter: none; border-color: #888888; }
 .empty { color: var(--muted); font-size: 13px; padding: 0 12px 8px; }
+/* archive scrollback bar: one slim row above the log. the load-older
+   button is a full 44px tap target; the state lines (loading /
+   beginning / unavailable) shrink to a muted strip so they don't eat
+   log height on the phone. theme vars only, like everything else. */
+.archive-bar {
+  display: flex; align-items: stretch; gap: 8px;
+  border-bottom: 1px solid var(--line); background: var(--pane2);
+  font-family: var(--mono); font-size: 12px;
+}
+.archive-bar .archive-btn {
+  flex: 1; min-height: 44px; padding: 8px 12px;
+  background: none; color: var(--muted); border: 0; border-radius: 0;
+  font-family: var(--mono); font-size: 12.5px; font-weight: 400;
+  text-align: center; cursor: pointer;
+}
+.archive-bar .archive-btn:hover { color: var(--text); filter: none; }
+.archive-bar .archive-note {
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  padding: 5px 12px; color: var(--muted); text-align: center;
+}
+.archive-bar .archive-live {
+  flex: 0 0 auto; min-height: 44px; padding: 8px 12px;
+  background: none; color: var(--green); border: 0;
+  border-left: 1px solid var(--line); border-radius: 0;
+  font-family: var(--mono); font-size: 12.5px; font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+}
+.archive-bar .archive-live:hover { color: var(--text); filter: none; }
+/* the search result you tapped, landed in context: a flash that
+   settles into a quiet highlight until you go back to live. */
+@keyframes msg-flash {
+  0%, 60% { background: color-mix(in srgb, var(--amber) 32%, transparent); }
+  100% { background: color-mix(in srgb, var(--amber) 12%, transparent); }
+}
+.msg.context-target {
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+  box-shadow: inset 2px 0 0 var(--amber);
+  animation: msg-flash 2.4s ease-out 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg.context-target { animation: none; }
+}
 /* composer: channel on its own line, then one row — the input takes
    everything except a thumb-sized send button. the paperclip lives
    inside the input box, right side, on the first row. */
@@ -164,6 +448,30 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
    darkened, untappable. text in the box or a staged file wakes it. */
 .send:disabled { background: transparent; color: var(--muted); border: 1px solid var(--line); opacity: 0.55; cursor: default; }
 .send:disabled:hover { filter: none; }
+/* slash-command picker: overlays the log above the input (absolute
+   inside .input-wrap, so the one-viewport phone layout never moves
+   and the composer stays pinned), scrolls internally past its cap.
+   colors are the existing theme vars only, so all four themes (and
+   their palettes) reskin it for free. */
+.slash-popup {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 40;
+  max-height: min(46dvh, 340px); overflow-y: auto;
+  background: var(--pane2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+}
+.slash-popup[hidden] { display: none; }
+/* rows are buttons (tap targets), but not green-button shaped:
+   usage over description, 44px minimum so a thumb can hit one. */
+.slash-row {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  width: 100%; min-height: 44px; padding: 7px 10px;
+  background: none; color: var(--text); border: 0; border-radius: 4px;
+  text-align: left; font-weight: 400; cursor: pointer;
+}
+.slash-row:hover { filter: none; }
+.slash-row.active { background: var(--pane); box-shadow: inset 2px 0 0 var(--green); }
+.slash-usage { font-family: var(--mono); font-size: 13.5px; font-weight: 700; color: var(--green); }
+.slash-desc { font-size: 12px; color: var(--muted); }
 /* staged attachments: messenger-style preview strip above the input.
    images get a thumbnail, video a first frame, audio a rough waveform
    above the filename chip (chip alone when the browser can't decode
@@ -186,11 +494,17 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .foot { color: var(--muted); font-size: 11.5px; padding: 0 12px 10px; margin: 0; }
 
 /* users — the live membership list, replaced wholesale from /users
-   on every poll. ops first, then halfops, voiced, plain. */
+   on every poll. ops first, then halfops, voiced, plain. embedded in
+   the chat pane, right of the log: a flex child with a left border,
+   not a panel of its own. */
 .users {
-  border: 1px solid var(--line); border-radius: 6px; background: var(--pane);
-  display: flex; flex-direction: column; overflow: hidden; min-height: 300px;
+  width: 200px; flex: 0 0 auto; background: var(--pane);
+  border-left: 1px solid var(--line);
+  display: flex; flex-direction: column; overflow: hidden; min-height: 0;
 }
+/* a privmsg has no membership list — the panel hides entirely, and
+   the log takes the whole pane. */
+.chat.no-users .users { display: none; }
 .users-head {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
   padding: 10px 12px; border-bottom: 1px solid var(--line);
@@ -211,17 +525,177 @@ code { font-family: var(--mono); color: var(--amber); font-size: 12px; }
 .user-list .tier-owner .uprefix, .user-list .tier-admin .uprefix { color: var(--amber); }
 .user-list li.self .uname { color: var(--amber); font-weight: 700; }
 .user-empty { color: var(--muted); font-size: 12px; padding: 0 12px 10px; margin: 0; }
-.users.collapsed .user-list, .users.collapsed .user-empty { display: none; }
-.users.collapsed { min-height: 0; }
+/* collapsed, the panel shrinks to a 30px strip and the toggle turns
+   vertical — the button stays where it always was, so collapsing
+   never strands the way back open. the log takes the freed space. */
+.users.collapsed { width: 30px; }
+.users.collapsed .user-list, .users.collapsed .user-empty, .users.collapsed #userMeta { display: none; }
+.users.collapsed .users-head { flex-direction: column; align-items: center; padding: 10px 0; }
+.users.collapsed .users-toggle { writing-mode: vertical-rl; }
+
+/* theme reskins — a theme is a visual language, not a recolor. the
+   colors per theme/palette live in themes.css (generated); these are
+   the chrome, borders, textures and motion that make each theme read
+   as itself at a glance. phosphor (the base look) is crt: glow,
+   vignette, a slow flicker. bbs is ansi framing: double borders,
+   square corners, uppercase heads, bracketed nicks. terminal is
+   window chrome: a title bar with traffic lights, a $ prompt and a
+   block cursor, tight spacing, mono everywhere. hub is the site's
+   living background (hub-bg.css) + a banded heading and a blinking
+   cursor — its panes go square like the hub's cards. */
+@keyframes blink-block { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+/* bbs, terminal and hub are square-cornered languages; phosphor keeps the soft radius. */
+[data-theme="bbs"] .channels, [data-theme="bbs"] .chat, [data-theme="bbs"] .settings, [data-theme="bbs"] .search-panel, [data-theme="bbs"] .search-scope button,
+[data-theme="bbs"] .ctx-menu, [data-theme="bbs"] .pill, [data-theme="bbs"] button,
+[data-theme="bbs"] input, [data-theme="bbs"] .composer textarea, [data-theme="bbs"] .preview-file,
+[data-theme="bbs"] .preview-item img, [data-theme="bbs"] .preview-video, [data-theme="bbs"] .preview-wave,
+[data-theme="bbs"] .preview-remove,
+[data-theme="terminal"] .channels, [data-theme="terminal"] .chat, [data-theme="terminal"] .settings, [data-theme="terminal"] .search-panel, [data-theme="terminal"] .search-scope button,
+[data-theme="terminal"] .ctx-menu, [data-theme="terminal"] .pill, [data-theme="terminal"] button,
+[data-theme="terminal"] input, [data-theme="terminal"] .composer textarea, [data-theme="terminal"] .preview-file,
+[data-theme="terminal"] .preview-item img, [data-theme="terminal"] .preview-video, [data-theme="terminal"] .preview-wave,
+[data-theme="terminal"] .preview-remove,
+[data-theme="hub"] .channels, [data-theme="hub"] .chat, [data-theme="hub"] .settings, [data-theme="hub"] .search-panel, [data-theme="hub"] .search-scope button,
+[data-theme="hub"] .ctx-menu, [data-theme="hub"] .pill, [data-theme="hub"] button,
+[data-theme="hub"] input, [data-theme="hub"] .composer textarea, [data-theme="hub"] .preview-file,
+[data-theme="hub"] .preview-item img, [data-theme="hub"] .preview-video, [data-theme="hub"] .preview-wave,
+[data-theme="hub"] .preview-remove { border-radius: 0; }
+
+/* phosphor: crt glow on the header, a vignette over the frame, and a
+   slow brightness flicker on the scanlines. subtle on purpose — the
+   log itself stays readable. */
+[data-theme="phosphor"] .scanlines {
+  box-shadow: inset 0 0 140px rgba(0,0,0,.6);
+  animation: phosphor-flicker 5s ease-in-out infinite alternate;
+}
+@keyframes phosphor-flicker { from { opacity: .48; } to { opacity: .56; } }
+[data-theme="phosphor"] h1, [data-theme="phosphor"] .chan-label, [data-theme="phosphor"] .sigil {
+  text-shadow: 0 0 8px color-mix(in srgb, var(--green) 55%, transparent);
+}
+
+/* bbs: ansi box-drawing frames (double borders), uppercase heads,
+   bracketed nicks. the brackets are ::before/::after, so they never
+   touch the nick text the js reads. */
+[data-theme="bbs"] .channels, [data-theme="bbs"] .chat { border: 3px double var(--line); }
+[data-theme="bbs"] .top { border-bottom: 3px double var(--line); }
+[data-theme="bbs"] .composer { border-top: 3px double var(--line); }
+[data-theme="bbs"] .settings, [data-theme="bbs"] .search-panel, [data-theme="bbs"] .ctx-menu, [data-theme="bbs"] .slash-popup { border: 3px double var(--line); }
+/* the slash picker follows the square-cornered themes too. */
+[data-theme="bbs"] .slash-popup, [data-theme="bbs"] .slash-row,
+[data-theme="terminal"] .slash-popup, [data-theme="terminal"] .slash-row,
+[data-theme="hub"] .slash-popup, [data-theme="hub"] .slash-row { border-radius: 0; }
+[data-theme="bbs"] .art-viewer-panel, [data-theme="bbs"] .art-viewer-close,
+[data-theme="terminal"] .art-viewer-panel, [data-theme="terminal"] .art-viewer-close,
+[data-theme="hub"] .art-viewer-panel, [data-theme="hub"] .art-viewer-close { border-radius: 0; }
+[data-theme="bbs"] h1 { text-transform: uppercase; letter-spacing: .12em; }
+[data-theme="bbs"] .chan-head, [data-theme="bbs"] .users-toggle { text-transform: uppercase; letter-spacing: .14em; }
+[data-theme="bbs"] .msg .nick::before { content: "<"; }
+[data-theme="bbs"] .msg .nick::after { content: ">"; }
+
+/* terminal: the header becomes a window title bar (traffic lights +
+   title), the composer a shell prompt with a block cursor, spacing
+   tightens up and the input goes mono. */
+[data-theme="terminal"] .top {
+  border: 1px solid var(--line); background: var(--pane);
+  padding: 6px 12px; align-items: center;
+}
+[data-theme="terminal"] .top::before {
+  content: ""; flex: 0 0 auto; width: 48px; height: 12px;
+  background:
+    radial-gradient(circle at 6px 6px, #ff5f57 0 5px, transparent 6px),
+    radial-gradient(circle at 22px 6px, #febc2e 0 5px, transparent 6px),
+    radial-gradient(circle at 38px 6px, #28c840 0 5px, transparent 6px);
+}
+[data-theme="terminal"] .chan-label::before { content: "$ "; color: var(--green); }
+[data-theme="terminal"] .chan-label::after { content: "▊"; color: var(--green); animation: blink-block 1.06s steps(1) infinite; }
+[data-theme="terminal"] .log { line-height: 1.45; }
+[data-theme="terminal"] .msg { padding: 0; }
+[data-theme="terminal"] .chan-list li button { padding: 6px 12px; }
+[data-theme="terminal"] .composer textarea { font-family: var(--mono); }
+
+/* hub: the living background (hub-bg.css) does the heavy lifting; here
+   is the blinking block cursor after the channel, the hub's promptline
+   treatment. the banded h1 + glitch classes live in hub-bg.css. */
+[data-theme="hub"] .chan-label::after { content: "▊"; color: var(--green); animation: blink-block 1.06s steps(1) infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="phosphor"] .scanlines { animation: none; }
+  [data-theme="terminal"] .chan-label::after, [data-theme="hub"] .chan-label::after { animation: none; }
+}
 
 @media (max-width: 700px) {
-  .app { grid-template-columns: 1fr; }
-  .users { min-height: 0; }
-  .channels { min-height: 0; }
-  .chan-list { display: flex; overflow-x: auto; padding: 4px; }
-  .chan-list li { flex: 0 0 auto; }
-  .chan-list li button { width: auto; }
-  .chan-list li.active button { border-left: 0; border-bottom: 2px solid var(--green); }
-  .log { max-height: 55vh; }
+  /* phone: the whole app is one viewport tall, exactly like desktop —
+     header, conversations strip, log (the only thing that flexes and
+     scrolls), users strip, composer pinned at the bottom. no page
+     scroll to reach the input (oz, dec 11: the old stacked layout
+     unclamped the height, so the composer lived below the fold). */
+  html, body { height: 100dvh; overflow: hidden; }
+  .wrap {
+    height: 100vh; height: 100dvh;
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  }
   .sub { display: none; }
+  .top { flex-direction: column; gap: 6px; padding-bottom: 8px; margin-bottom: 8px; }
+  .title h1 { font-size: 18px; }
+  /* one line, everything shrunk to fit: pill, notifications, log out,
+     settings, refresh — refresh used to wrap onto its own line.
+     the status meta ("oz · ircd.chat · seen 3s ago") is the one
+     casualty; the pill still says online/stale/offline. */
+  .top-right { flex-wrap: nowrap; gap: 6px; width: 100%; }
+  .top-right .meta { display: none; }
+  .top-right .pill { font-size: 11px; padding: 2px 7px; flex: 0 0 auto; }
+  .top-right button.ghost {
+    font-size: 12px; padding: 4px 7px; white-space: nowrap;
+    flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  }
+  .top-right #settingsBtn, .top-right #searchBtn, .top-right .refresh { flex: 0 0 auto; }
+  .refresh { padding: 4px 6px; }
+  .settings { top: 96px; right: 10px; width: calc(100vw - 20px); }
+  .search-panel { top: 96px; right: 10px; width: calc(100vw - 20px); max-height: calc(100dvh - 120px); }
+  .search-form input { font-size: 16px; }
+  .search-result { min-height: 48px; }
+  .app {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+  /* conversations become a strip: channel tabs scrolling sideways,
+     join box on the right, no "conversations" head eating a row. */
+  .channels { flex-direction: row; align-items: stretch; min-height: 0; }
+  .chan-head { display: none; }
+  .chan-list { display: flex; overflow-x: auto; overflow-y: hidden; padding: 4px; min-width: 0; }
+  .chan-list li { flex: 0 0 auto; }
+  .chan-list li button { width: auto; padding: 6px 10px; }
+  .chan-list li.active button { border-left: 0; border-bottom: 2px solid var(--green); }
+  .join {
+    border-top: 0; border-left: 1px solid var(--line);
+    padding: 6px; flex: 0 0 42%; max-width: 170px;
+  }
+  .join input { font-size: 12px; padding: 6px 8px; }
+  .join button { padding: 6px 10px; }
+  .chat-main { flex-direction: column; }
+  .log { max-height: none; }
+  /* users become a capped strip under the log, scrolling inside
+     itself; collapsed it's just the head row. */
+  .users {
+    width: auto; flex: 0 1 auto; max-height: 96px;
+    border-left: 0; border-top: 1px solid var(--line);
+  }
+  .users-head { padding: 6px 12px; }
+  .users.collapsed { width: auto; }
+  .users.collapsed .users-head { flex-direction: row; padding: 6px 12px; }
+  .users.collapsed .users-toggle { writing-mode: horizontal-tb; }
+  .composer { gap: 4px; padding: 8px; }
+  /* 16px keeps ios from zooming the viewport on focus, which would
+     shove the composer around mid-type. */
+  .composer textarea { font-size: 16px; padding: 7px 40px 7px 10px; }
+  /* slash picker on the phone: taller cap, thumb-sized rows; still an
+     overlay, so opening it never pushes the composer off-screen. */
+  .slash-popup { max-height: min(52dvh, 360px); }
+  .slash-row { min-height: 48px; padding: 8px 10px; }
+  .art-viewer { padding: 8px; }
+  .art-viewer-panel { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .art-viewer-pre { padding: 10px 12px; max-height: calc(100dvh - 16px); }
+  .login { margin-top: 24px; }
 }

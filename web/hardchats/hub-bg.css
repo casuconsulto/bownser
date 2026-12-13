@@ -1,0 +1,200 @@
+/* hardchats — hub theme living background. hand-written, hub-only.
+   a minimal faithful port of the hub's DIRECTION 04 background
+   (projects-hub/assets/shared/css/living-background.css + the
+   glitch/cursor treatments in assets/site.css), scoped so every rule
+   below only applies under [data-theme="hub"].
+   the layer elements live in index.html (aria-hidden, display:none
+   unless hub). the JS that drives them is the hub's own shared
+   scripts, loaded lazily by hub-bg.js when the hub theme is picked:
+   /assets/shared/js/glyph-field.js (the ascii glyph field canvas,
+   quiet zones = the hardchats panes) and
+   /assets/shared/js/living-background.js (pockets, pointer
+   ripples/tears, matrix column, scan sweep, vhs flash).
+   two deliberate differences from the hub: the layer z-indexes sit
+   BELOW the settings panel / context menu (z-60) so popovers stay
+   clean, and body.bg-off (the system's off-switch, flipped by app.js
+   when leaving the hub theme) hides only the hub layers — it never
+   touches .scanlines, which is the phosphor CRT grain and belongs to
+   every theme. */
+
+/* the hub layers exist in the dom always, but paint nothing unless hub. */
+#glyphField, #matrixLayer, #vhsStatic, #pockets, #scanSweep,
+#fx, .hub-pulse, .hub-edge, .hub-tracking { display: none; }
+
+html[data-theme="hub"] #glyphField {
+  display: block; position: fixed; inset: 0; z-index: 40;
+  width: 100%; height: 100%; pointer-events: none;
+}
+html[data-theme="hub"] .hub-edge {
+  display: block; position: fixed; inset: 0; z-index: 39; pointer-events: none;
+  box-shadow: inset 0 0 190px rgba(0,0,0,.6); opacity: .45;
+  animation: hub-edgepulse 9s ease-in-out infinite alternate;
+}
+@keyframes hub-edgepulse { from { opacity: .32; } to { opacity: .58; } }
+
+/* the ground itself breathes: two soft accent washes, barely there. */
+html[data-theme="hub"] .hub-pulse {
+  display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse 90% 55% at 50% -5%, var(--green), transparent 70%),
+    radial-gradient(ellipse 70% 45% at 85% 105%, var(--pink), transparent 70%);
+  animation: hub-breathe 11s ease-in-out infinite alternate;
+}
+@keyframes hub-breathe { from { opacity: .028; } to { opacity: .075; } }
+
+/* vhs tracking band: surfaces rarely, drifts the height of the frame, dies. */
+html[data-theme="hub"] .hub-tracking {
+  display: block; position: fixed; left: 0; right: 0; top: 0; height: 110px;
+  z-index: 38; pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(255,255,255,.045) 40%, rgba(255,255,255,.10) 50%, rgba(255,255,255,.045) 60%, transparent);
+  box-shadow: 0 1px 0 rgba(255,255,255,.05);
+  opacity: 0; transform: translateY(-25vh);
+  animation: hub-trackdrift 29s linear infinite;
+}
+@keyframes hub-trackdrift {
+  0%, 5.9% { transform: translateY(-25vh); opacity: 0; }
+  6.5% { opacity: 1; }
+  12% { transform: translateY(115vh); opacity: 1; }
+  12.6%, 100% { transform: translateY(115vh); opacity: 0; }
+}
+
+/* scan sweep: a brighter scan line that travels down the frame. */
+html[data-theme="hub"] #scanSweep {
+  display: block; position: fixed; left: 0; right: 0; top: 0; height: 44px;
+  z-index: 37; pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(255,255,255,.028) 70%, rgba(255,255,255,.10) 96%, rgba(255,255,255,.16) 100%);
+  opacity: 0; transform: translateY(-12vh);
+}
+
+/* matrix columns: one column at a time, slow and dim, never a rain. */
+html[data-theme="hub"] #matrixLayer {
+  display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+}
+html[data-theme="hub"] .matrix-col {
+  position: absolute; top: 0; font-size: 13px; line-height: 1.45; white-space: pre;
+  text-align: center; pointer-events: none; opacity: .34;
+  animation-name: hub-mfall; animation-timing-function: linear; animation-fill-mode: both;
+  text-shadow: 0 0 6px currentColor;
+}
+html[data-theme="hub"] .matrix-col span { display: block; }
+@keyframes hub-mfall {
+  0% { transform: translateY(-32vh); opacity: 0; }
+  12% { opacity: .34; }
+  82% { opacity: .30; }
+  100% { transform: translateY(108vh); opacity: 0; }
+}
+
+/* vhs glitch-frame flash: rare static burst + the whole frame jumps sideways. */
+html[data-theme="hub"] #vhsStatic {
+  display: block; position: fixed; inset: 0; z-index: 45; width: 100%; height: 100%;
+  pointer-events: none; opacity: 0;
+}
+html[data-theme="hub"] body.vhs-flash .wrap { animation: hub-vhsjump .34s steps(2,end) both; }
+@keyframes hub-vhsjump {
+  0% { transform: translateX(0); }
+  18% { transform: translateX(-13px) skewX(-.6deg); }
+  38% { transform: translateX(9px); }
+  58% { transform: translateX(-5px) skewX(.4deg); }
+  78% { transform: translateX(2px); }
+  100% { transform: translateX(0); }
+}
+
+/* pockets of signal + pointer answers (ripple/tear), behind content. */
+html[data-theme="hub"] #pockets { display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+html[data-theme="hub"] #fx { display: block; position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+html[data-theme="hub"] .pocket { position: absolute; pointer-events: none; animation-name: hub-pklife; animation-timing-function: linear; animation-fill-mode: both; }
+@keyframes hub-pklife {
+  0% { opacity: 0; transform: translate(0,0); }
+  10% { opacity: .85; }
+  22% { opacity: .25; transform: translate(4px,-1px); }
+  38% { opacity: .8; transform: translate(-3px,1px); }
+  60% { opacity: .35; }
+  80% { opacity: .7; transform: translate(2px,0); }
+  100% { opacity: 0; transform: translate(0,0); }
+}
+html[data-theme="hub"] .pk-glyphs { font-size: 12px; letter-spacing: .45em; white-space: nowrap; }
+html[data-theme="hub"] .pk-streaks { height: 16px;
+  background:
+    linear-gradient(90deg, var(--pk) 0 34%, transparent 34% 48%, var(--pk) 48% 82%, transparent 82%) 0 0/100% 3px no-repeat,
+    linear-gradient(90deg, transparent 0 12%, var(--pk) 12% 58%, transparent 58% 74%, var(--pk) 74% 100%) 0 7px/100% 2px no-repeat,
+    linear-gradient(90deg, var(--pk) 0 22%, transparent 22% 40%, var(--pk) 40% 66%, transparent 66%) 0 13px/100% 3px no-repeat;
+}
+html[data-theme="hub"] .pk-block { width: 30px; height: 18px; background: var(--pk); box-shadow: -8px 2px 0 -1px rgba(255,0,200,.5), 8px -2px 0 -1px rgba(0,229,208,.5); }
+html[data-theme="hub"] .pk-glyphblock { font-size: 10px; line-height: 1.5; letter-spacing: .35em; white-space: pre; color: var(--pk); }
+html[data-theme="hub"] .ripple { position: absolute; margin: -10px 0 0 -8px; font-size: 15px; line-height: 1; color: var(--pk);
+  animation: hub-rip .8s steps(7) both; }
+@keyframes hub-rip { from { transform: scale(1); opacity: .65; } to { transform: scale(7); opacity: 0; } }
+html[data-theme="hub"] .tear { position: absolute; height: 10px; width: 130px; margin-left: -65px; pointer-events: none;
+  background:
+    linear-gradient(90deg, transparent, var(--pk) 20% 55%, transparent 78%) 0 0/100% 3px no-repeat,
+    linear-gradient(90deg, var(--pk) 0 30%, transparent 30% 60%, var(--pk) 60% 88%, transparent 88%) 0 6px/100% 2px no-repeat;
+  animation: hub-tearl .38s steps(3) both; }
+@keyframes hub-tearl { 0% { opacity: 0; transform: translateX(0); } 25% { opacity: .9; transform: translateX(-9px); } 55% { opacity: .7; transform: translateX(7px); } 100% { opacity: 0; transform: translateX(-2px); } }
+html[data-theme="hub"] .ripple.fx-in-pane, html[data-theme="hub"] .tear.fx-in-pane { position: absolute; z-index: -1; pointer-events: none; }
+html[data-theme="hub"] .ripple.fx-in-pane { font-size: 20px; animation: hub-rip-pane 1.5s linear both; }
+@keyframes hub-rip-pane {
+  0% { transform: scale(1); opacity: .7; }
+  35% { transform: scale(2.6); opacity: .7; }
+  100% { transform: scale(7); opacity: 0; }
+}
+html[data-theme="hub"] .tear.fx-in-pane { height: 14px; animation: hub-tearl-pane .9s steps(4) both;
+  background:
+    linear-gradient(90deg, transparent, var(--pk) 20% 55%, transparent 78%) 0 0/100% 4px no-repeat,
+    linear-gradient(90deg, var(--pk) 0 30%, transparent 30% 60%, var(--pk) 60% 88%, transparent 88%) 0 7px/100% 3px no-repeat,
+    linear-gradient(90deg, transparent 0 45%, var(--pk) 45% 70%, transparent 70%) 0 11px/100% 2px no-repeat;
+}
+@keyframes hub-tearl-pane {
+  0% { opacity: 0; transform: translateX(0); }
+  12% { opacity: .95; transform: translateX(-9px); }
+  60% { opacity: .9; transform: translateX(7px); }
+  100% { opacity: 0; transform: translateX(-2px); }
+}
+
+/* headings as glitched objects: the h1 carries two clipped copies of
+   itself (magenta / cyan), torn sideways on an 8s loop. hub-bg.js
+   mirrors the heading text into data-text and adds .banded. */
+html[data-theme="hub"] .banded { position: relative; }
+html[data-theme="hub"] .banded::before, html[data-theme="hub"] .banded::after {
+  content: attr(data-text); position: absolute; inset: 0;
+  pointer-events: none; text-shadow: none;
+}
+html[data-theme="hub"] .banded::before {
+  color: var(--pink); clip-path: inset(12% 0 68% 0); transform: translateX(-7px);
+  animation: hub-bandtear 8s steps(1) infinite;
+}
+html[data-theme="hub"] .banded::after {
+  color: var(--cyan); clip-path: inset(58% 0 18% 0); transform: translateX(6px);
+  animation: hub-bandtear 8s steps(1) infinite reverse;
+}
+@keyframes hub-bandtear {
+  0%, 91.9%, 96.1%, 100% { transform: translateX(0); opacity: 0; }
+  92% { transform: translateX(-9px); opacity: .9; }
+  94% { transform: translateX(7px); opacity: .9; }
+  96% { transform: translateX(-4px); opacity: .7; }
+}
+
+/* measured glitch effects, applied by hub-bg.js to one heading at a
+   time, briefly, every ~18–40s. never on body text. */
+html[data-theme="hub"] .fx-rgb { text-shadow: 2px 0 0 var(--pink), -2px 0 0 var(--cyan) !important; }
+html[data-theme="hub"] .fx-jitter { transform: translate(1px,-1px) skewX(-3deg); }
+html[data-theme="hub"] .fx-band { background-image: linear-gradient(180deg, transparent 40%, rgba(65,255,112,.13) 40%, rgba(65,255,112,.13) 60%, transparent 60%) !important; }
+html[data-theme="hub"] .glitching { transition: none !important; }
+
+/* the off-switch: leaving the hub theme stills the layers. this hides
+   ONLY the hub layers — never .scanlines, which is the phosphor grain
+   and belongs to every theme. */
+body.bg-off #glyphField, body.bg-off #matrixLayer, body.bg-off #vhsStatic,
+body.bg-off #pockets, body.bg-off #scanSweep, body.bg-off #fx,
+body.bg-off .hub-pulse, body.bg-off .hub-edge, body.bg-off .hub-tracking { display: none; }
+body.bg-off .hub-edge { animation: none; opacity: .10; }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="hub"] .banded::before, html[data-theme="hub"] .banded::after { animation: none; opacity: 0; }
+  html[data-theme="hub"] .hub-edge, html[data-theme="hub"] .hub-pulse { animation: none; }
+  html[data-theme="hub"] .hub-pulse { opacity: .04; }
+  html[data-theme="hub"] .hub-tracking { animation: none; opacity: 0; }
+  html[data-theme="hub"] .pocket, html[data-theme="hub"] .ripple, html[data-theme="hub"] .tear { display: none; }
+  html[data-theme="hub"] .matrix-col { display: none; }
+  html[data-theme="hub"] #scanSweep, html[data-theme="hub"] #vhsStatic { display: none; }
+  html[data-theme="hub"] body.vhs-flash .wrap { animation: none; }
+}

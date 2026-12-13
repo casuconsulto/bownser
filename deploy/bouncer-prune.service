@@ -1,0 +1,10 @@
+[Unit]
+Description=Hardchats kv stale-key prune (dry-run report; flip --live in ExecStart to delete)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=oz
+WorkingDirectory=/srv/projects/bownser
+ExecStart=/usr/bin/python3 /srv/projects/bownser/tools/prune_kv.py --max-age-days 30
