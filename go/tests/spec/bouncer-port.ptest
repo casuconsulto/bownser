@@ -1,0 +1,96 @@
+# feature intake cases — go bouncer port (spec: go/SPEC.md)
+# translated to go tests before the slice that implements each feature;
+# later slices stay pending: and report in every run. no feature caseless.
+
+feature f1 config parity
+  given the python daemon's .env
+  when the go daemon loads config
+  expect every key honored with the same default and validation
+  never a config that ran python fails in go, or vice versa
+
+feature f2 irc connection
+  given tls server, sasl credentials, configured channels
+  when the daemon starts
+  expect sasl plain, nickserv identify, auto-join, ping answered with pong
+  given a dropped connection
+  expect reconnect backoff 1s doubling to 60s cap with jitter
+  expect backoff resets after 30s stable uptime
+  always heartbeat status ingest every 30s while connected
+
+feature f3 inbound events
+  for each of privmsg, notice, join, part, quit, nick, topic, mode, 332
+    expect a structured payload in the python daemon's shape
+  expect leading whitespace and irc formatting bytes preserved verbatim
+
+feature f4 channel state
+  given join/part/quit/nick/kick/mode/names traffic
+  expect users snapshot matches membership with op/hop/voice tiers
+  expect dm conversations tracked as conversations
+
+feature f5 burst and ansi collapsing
+  given a rapid burst classified as art by any box-source rule
+  expect one summary event with capped art_lines, raw lines in ndjson
+  given ordinary rapid chat
+  expect every line ingested individually, nothing collapsed
+  always shadow model scores and logs disagreements, rules decide
+
+feature f6 ingest pipeline
+  expect batches flushed every 300ms by default
+  given the api down
+  expect retry buffer holds 5000, drops oldest beyond, irc never stalls
+  eventually buffered events ingest when the api returns
+
+feature f7 outbox and send queue
+  for each kind privmsg, action, join, part, raw
+    expect the correct irc line sent, ack posted, echo mirrored
+  expect sends paced at the configured delay
+  given multiline or crlf/null-bearing text
+  expect split/sanitized lines, never protocol injection
+
+feature f8 ai command
+  pending: exact contract pinned at box inventory (step 0)
+  given /ai in a channel
+  expect bidipoqo submit with origin hardchats and chaining
+  expect the reply posted back, failures surfaced in-channel
+
+feature f9 archive
+  expect daily ndjson logs/irc-YYYY-MM-DD.ndjson, python format
+  pending: archive service port decision at inventory (f9b)
+
+feature f10 graceful shutdown
+  given sigint or sigterm
+  expect send queue drained, final ingest flush, polite QUIT
+
+feature f11 operability
+  expect idle rss at or below python daemon, inside 48/80mb cap
+  expect version string and journal-readable structured logs
+
+feature f12 messenger login spike
+  pending: blocked on oz explicit go + cookies, scoped hold
+  expect thread list, live receive, one test send, e2ee sync report
+
+feature f13 messenger backend
+  pending: after f12
+  expect messenger:<id> conversations in ingest, archive, outbox routing
+
+feature f14 messenger media and voice
+  pending: after f13
+  expect voice clips declared as voice clips, attachments both ways
+
+feature f15 messenger session health
+  pending: after f13
+  never silent session death; invalidation surfaced in status + log
+
+feature f16 bubbletea tui
+  pending: phase 3
+  expect reactive panes, raw keys, search, ansi rendering, site themes
+
+feature f17 matrix backend
+  pending: phase 3
+  expect matrix:<id> conversations, unencrypted first, e2ee spike separate
+
+feature f18 homeserver experiment
+  pending: separate spec, after f17 proves daily want
+
+feature f19 web hardchats on core api
+  pending: after f16

@@ -1,0 +1,298 @@
+# bownser in go — spec v0
+
+status: spec, dec 13 2026. spec means build: this document is the start
+of the project, not a capture step. open questions get answered by
+building and amended here as the build teaches.
+
+## the ask, in order (oz, dec 13 2026)
+
+1. **right now: move the bouncer over to go.** the existing python
+   bownser daemon, ported faithfully, running the same job on the box.
+2. **then messenger integration.** a lean custom facebook messenger
+   interface oz can keep running instead of meta's thing, integrated
+   into the go daemon rather than as a separate app.
+3. **then other chat interfaces where possible.** matrix (client
+   backend first; hosting a homeserver is a later, separate question),
+   a bubbletea tui, whatever else fits the shape.
+
+go is a standing preference, not just this project's tax (oz, dec 13):
+more things in go, a better intermediate between scripted languages
+and rust, faster builds, arguably-to-actually faster than scripting
+languages. rust stays for audio/dsp/glitch-core/native-gui, python for
+scripts and prototypes, js for web.
+
+## decisions (oz)
+
+- go core daemon; bubbletea for the tui when the tui slice comes.
+- sequence above is fixed: bouncer port -> messenger -> other
+  interfaces. no cathedral before the port proves out.
+- a matrix homeserver is wanted "at some point", feasibility
+  permitting; matrix work is useful regardless of the homeserver.
+- port means port: faithful recreation of the original in features
+  and content. no port shortcut that changes how the tool worked.
+- discussion first governed getting here; this spec is the formalized
+  shape, so building starts from it without a second go.
+
+## ground truth (verified dec 13 2026)
+
+### the python daemon today
+
+- repo ozmos343/bownser, github @ 28efe07 (dec 12). **github is not
+  the source of truth.** the live daemon runs from
+  `/srv/projects/bownser` on the cloudzy box, which carries unpushed
+  commits github does not have (the box has no github auth): the
+  `/ai` command + bidipoqo chaining, the ansi repeated-char rule
+  (f52b506), the art shadow model, archive service work, readme
+  updates. python suite on the box: 150/150. github clone: 56 test
+  methods, ~2,300 lines of daemon across `bouncer/` + `main.py`.
+  **build step 0 is inventorying the box checkout and getting it
+  synced to github; the port is from the box source, never from the
+  stale github copy.**
+- shape: stdlib-only python 3.11+, one `.env`, systemd `bouncer`
+  service on the cloudzy box (1gb ram, 1 vcpu, ~515mb available
+  post-hardening, 2gb swap; bouncer capped 48/80mb, oom-protected).
+  an `archive` service (scrollback/search, ~17mb) runs beside it.
+- what it does (github copy; box copy is a superset):
+  - persistent irc connection: tls+sni, sasl plain, nickserv,
+    ping/pong, auto-join, reconnect with exponential backoff + jitter
+    (1s -> 60s, reset after 30s stable), 30s heartbeat status ingest.
+  - inbound: privmsg/notice/join/part/quit/nick/topic/mode capture,
+    per-channel membership state (op/hop/voice, joins/parts, names
+    353/366) feeding users snapshots, dm conversations.
+  - burst detection + ansi/ascii art collapsing (1.5s window, summary
+    event with capped raw `art_lines`, raw events preserved in local
+    daily ndjson), plus the shadow logistic model logging
+    disagreements (rules still decide).
+  - ingest: batched `POST /ingest` (300ms flush), bounded retry
+    buffer (5,000, drop-oldest under sustained outage).
+  - outbound: `GET /outbox` polling with adaptive idle backoff,
+    `POST /ack`, send pacing (700ms default), multiline splitting,
+    crlf/null injection sanitization, kinds privmsg/action/join/
+    part/raw, echo mirror into ingest.
+  - `/ai` command: intercepted daemon-side, submitted to bidipoqo
+    with origin `hardchats` and native chaining; reply posted back.
+  - cold archival: daily ndjson `logs/irc-YYYY-MM-DD.ndjson`,
+    optional drive flush; archive service indexes scrollback/search
+    in sqlite.
+  - graceful shutdown: drain send queue, final ingest flush,
+    `QUIT :Bouncer disconnecting`.
+  - config: env/`.env`, keys `IRC_*`, `BOUNCER_API_BASE`,
+    `BOUNCER_API_TOKEN`, `INGEST_FLUSH_MS`, `OUTBOX_POLL_MS`,
+    `MAX_INGEST_BUFFER_SIZE`, `IRC_SEND_DELAY_MS`, `BURST_*`,
+    `ARCHIVE_*`, `LOG_DIR`, plus box-only additions to inventory.
+- the web half is no longer in this repo's deploy path: hardchats
+  extracted dec 13 to hardchats.casuconsulto.click, own repo
+  ozmos343/hardchats, switch on dev. the daemon's api base was cut
+  over to it. the daemon<->api contract (`/ingest`, `/outbox`,
+  `/ack`, users/status payloads) is the port's compatibility surface:
+  **the go daemon must be a drop-in against the live api, byte-shape
+  compatible, or the port is not done.**
+
+### messenger (phase 2 ground truth)
+
+- mautrix-meta source verified dec 13 (@ da2e1c8): `pkg/messagix`
+  is a separable go library (~30k lines, 124 files) —
+  `NewClient(cookies)`, `SetEventHandler`, `Connect` (lightspeed
+  websocket), `LoadMessagesPage`, `ExecuteTasks` with typed tasks
+  (send/reaction/edit/delete/fetch/mark-read/polls/admin),
+  `PrepareE2EEClient` via whatsmeow. `pkg/connector` (~9.8k lines)
+  is matrix bridge glue we do not take. small bridgev2 leakage in
+  the messenger-lite login + login errors pulls the mautrix lib
+  into the dep graph; no homeserver needed. license agpl-3.0: this
+  repo's go module becomes agpl when it links messagix (phase 2),
+  which is fine and will be stated in the readme then.
+- we import messagix pinned; upstream absorbs protocol churn. we do
+  not reimplement lightspeed. the python fbchat lineage is dead;
+  there is no non-go route to a messenger backend.
+- risks, named: own cookie session on oz's real account
+  (suspicious-login/session-invalidation/account-flag risk — the
+  same risk oz declined dec 13 morning when the prize was only a
+  voice-clip bubble; the prize now is a daily interface). fresh-
+  login e2ee device registration is currently broken upstream
+  (mautrix/meta issue #743, dec 5: icdc fetch 404, encrypted
+  threads don't sync, unencrypted work). phase 2 therefore starts
+  with a login spike whose outcome gates the rest, and the login
+  itself needs oz's explicit go + cookies supplied by him into a
+  600-perm file on the box, never git, never chat.
+
+### matrix (phase 3 ground truth)
+
+- synapse does not fit the box (at least 1gb free ram for large
+  rooms, plus postgres). tuwunel/continuwuity (rust, single binary,
+  embedded rocksdb, ~20-50mb idle) plausibly do, especially
+  federation-off/registration-closed as a private bridge hub.
+  server name (`@oz:casuconsulto.click`) is permanent once chosen.
+- matrix-as-core (homeserver + bridges + tui as matrix client) vs
+  bespoke core with matrix as one backend is an open strategic
+  fork. this spec builds the bespoke core first, which does not
+  foreclose matrix-as-core later; the reverse mostly would.
+
+## proposals (tacitus, unruled unless oz says otherwise)
+
+- go module lives in this repo under `go/`, python daemon untouched
+  until cutover parity. one binary, subcommands:
+  `bownser run` (daemon), `bownser backend <name>` if backends ever
+  split into processes, `bownser version`. static binary, scp to
+  box, systemd unit swap is the deploy.
+- stdlib-first, mirroring the python daemon's zero-dependency
+  virtue where it costs nothing: irc client, http client, config,
+  ndjson, burst/ansi, send queue are all stdlib. dependencies
+  enter only where they earn it: messagix + whatsmeow (phase 2),
+  mautrix client (phase 3), bubbletea (tui slice), a pure-go
+  sqlite driver if/when the archive service ports (cgo would break
+  the static-binary/cross-compile story; modernc.org/sqlite or
+  keep archive python until it matters).
+- conversation identity generalizes by protocol prefix, additively:
+  irc channels keep their names (`#tcpdirect`), messenger threads
+  arrive as `messenger:<thread-id>`, matrix rooms as
+  `matrix:<room-id>`. event schema grows optional fields
+  (`protocol`, `conversation`, `sender_id`, `attachments`,
+  `reactions`, `reply_to`, `edited`) without breaking the live
+  api/ui. outbox routing keys off the prefix. this is deliberately
+  the smallest generalization that lets phase 2 land in the
+  existing hardchats web ui before any tui exists.
+- the daemon stays on the box (keep-running is the founding
+  requirement); clients attach. cookies/e2ee keys live on the box
+  in 600-perm files outside git. that trust call is explicit.
+- shadow-run before cutover: go daemon on a test nick in
+  `#hardchats-test`, golden-compare its ingest payloads against
+  the python daemon's for the same traffic; cutover is a systemd
+  unit swap with the python unit retained for rollback.
+
+## feature intake
+
+capture first, test coverage second, development third (tdd process,
+dec 13). each feature gets pseudolanguage cases in
+`go/tests/spec/*.ptest`, translated to go tests and run red before
+the slice that implements it; later slices sit as `pending:` cases
+reporting in every run. no feature caseless.
+
+phase 1 — go bouncer port (faithful):
+- f1 config: same env/`.env` keys, same defaults, same validation
+  failures. a config that ran the python daemon runs the go daemon.
+- f2 irc connection: tls+sni, sasl plain, nickserv identify,
+  ping/pong, auto-join configured channels, reconnect backoff
+  1s->60s + jitter, reset after 30s stable, heartbeat status ingest
+  every 30s while connected.
+- f3 inbound events: privmsg/notice/join/part/quit/nick/topic/mode
+  (+332) captured into the same structured payload shape; leading
+  whitespace and irc formatting bytes preserved.
+- f4 channel state: membership + op/hop/voice from join/part/quit/
+  nick/kick/mode/names; users snapshot payload identical in shape;
+  dm conversations tracked.
+- f5 burst/ansi: 1.5s window classification with every rule the box
+  source has (block art, color floods, dividers, ascii figures,
+  repeated-char), summary event + capped `art_lines`, raw events
+  to ndjson, shadow model scoring + disagreement log (rules decide).
+- f6 ingest: 300ms batch flush, retry buffer 5,000 drop-oldest,
+  api failure never stalls the irc socket.
+- f7 outbox: adaptive poll backoff, kinds privmsg/action/join/
+  part/raw, 700ms pacing, multiline split, crlf/null sanitization,
+  ack after send, echo mirror.
+- f8 `/ai`: intercept, bidipoqo submit origin `hardchats` + chain,
+  reply posted, failure surfaces in-channel. (exact contract from
+  box source inventory.)
+- f9 archive: daily ndjson identical naming/format; drive flush if
+  configured. archive service port is f9b, decided at inventory.
+- f10 shutdown: sigint/sigterm drain + final flush + polite quit.
+- f11 operability: structured logs to journal, memory cap honored
+  (target: idle rss at or below the python daemon's ~19mb, hard
+  ceiling well inside the existing 48/80mb cap), version string,
+  deploy = one static binary.
+
+phase 2 — messenger:
+- f12 login spike: cookie session from oz-supplied file, list
+  threads, receive live, send one text to a test thread, report
+  whether encrypted threads sync. gates f13+.
+- f13 messenger backend in-daemon: threads as
+  `messenger:<id>` conversations, inbound text/media/reactions/
+  edits/unsends/read receipts into ingest + archive, outbound via
+  outbox routing, mark-read, typing where the protocol allows.
+- f14 voice clips sent as voice clips (the declaration, not a file
+  attachment), attachments both ways (download to media store,
+  upload via existing up-service path).
+- f15 session health: reconnect/backoff, session-invalidation
+  detection surfaced loudly (hardchats status + log), never silent
+  death.
+
+phase 3 — other interfaces:
+- f16 bubbletea tui: reactive weechat-shaped client (alternate
+  screen, raw keys, panes: conversations / messages / input /
+  status), speaking a client protocol to the daemon/core; themes
+  in the site language (gohu default), ansi art rendered, search.
+- f17 matrix backend: mautrix client login to an existing
+  homeserver, rooms as `matrix:<id>` conversations, unencrypted
+  first, e2ee as its own spike (key backup/cross-signing chore
+  named, not hand-waved).
+- f18 homeserver experiment (separate spec): tuwunel on the box,
+  federation off, registration closed, memory-capped; only after
+  f17 proves matrix is wanted daily.
+- f19 web hardchats as a client of the same core api the tui uses,
+  retiring the kv ingest/outbox detour if/when it earns it.
+
+non-goals: reimplementing lightspeed; a public/multi-user service;
+replacing the web ui in phase 1 or 2; federation in phase 3's first
+slice; touching tcpbot (ruby, separate animal).
+
+## build order
+
+0. **inventory + sync.** pull the box checkout, sync unpushed box
+   commits to github, inventory every module/config key/test the
+   port must match (incl. archive service and shadow model).
+   update this spec with the inventory delta. install go toolchain
+   on the vm (workspace-local if needed).
+1. **scaffold + intake tests.** go module under `go/`, config (f1),
+   ptest cases for f1-f11 translated and red.
+2. **irc core.** client/parser/sasl/reconnect (f2, f3), channel
+   state (f4). green against translated tests + parser goldens from
+   the python suite.
+3. **pipeline.** burst/ansi + shadow (f5), ingest (f6), outbox/
+   send queue (f7), archive ndjson (f9), shutdown (f10).
+4. **`/ai`** (f8) against bidipoqo, proof in `#hardchats-test`,
+   never `#tcpdirect`.
+5. **shadow run + cutover.** test nick, golden payload comparison,
+   then systemd swap on the box, memory cap carried over, python
+   unit retained disabled for rollback. oz's live check: hardchats
+   send/receive/users/art exactly as before.
+6. **messenger spike** (f12) — blocker: oz's explicit go + cookies.
+   scoped hold: everything else proceeds without it.
+7. **messenger backend** (f13-f15), dev first, daily-driver check
+   by oz in the web ui.
+8. **tui** (f16), then **matrix** (f17), then re-evaluate f18/f19.
+
+commits: granular, every substantial feature its own commit, in
+this repo, pushed from the vm. deploys of the daemon are tacitus's
+job; daytime prod-affecting swaps get oz's approval first (the
+cutover in step 5 is exactly that). preview/dev wording rules apply
+to anything user-facing.
+
+## open questions
+
+- archive service: port in phase 1 (f9b) or leave python beside the
+  go daemon until phase 3? inventory decides; lean: leave it, it's
+  17mb and working, port when the client protocol (f16) wants a
+  unified store.
+- does the go daemon keep posting ingest to the vercel api, or does
+  phase 2's media/attachment volume force the core api earlier?
+  lean: keep the contract until f16.
+- messenger thread naming in the web ui: raw `messenger:<id>` with
+  a display-name field, or a friendlier slug? decide at f13 with
+  real thread data in hand.
+- matrix account: does oz already have one somewhere for f17, or
+  does f18 (own homeserver) come first by necessity?
+- tui client protocol transport: unix socket on the box + ssh, or
+  authenticated websocket so it works from the laptop directly?
+  lean: websocket, token auth, same passcode family as hardchats.
+
+## risks
+
+- box/github divergence (step 0 exists because of it): porting the
+  stale copy would silently drop `/ai`, the shadow model, and the
+  newest ansi rule. inventory is not bureaucracy here.
+- messenger account risk + broken fresh-login e2ee (above). phase 2
+  may land as unencrypted-threads-only until upstream fixes #743;
+  that outcome is acceptable if named, not if discovered silently.
+- protocol churn: messagix/mautrix bumps are routine maintenance,
+  budgeted as such; pinned versions, bump deliberately, tests first.
+- scope: three phases, one daemon. the sequence is the scope
+  control; phase 3 does not start early because it is interesting.
