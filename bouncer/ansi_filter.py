@@ -173,6 +173,46 @@ def classify_burst(lines: List[str]) -> Tuple[bool, str, float]:
                 and tokens > 0 and wordlike / tokens < 0.2):
             return (True, "figlet_art", 0.85)
 
+    # Rule 7: Repeated-character art (oz, dec 13 2026: tcpbot rows
+    # of g's sailed through). Plain-ascii art drawn with one repeated
+    # character: nearly every line is a single character repeated,
+    # spaces not counting (27 g's, a lone g, space+g, dotted rows).
+    # The figlet rule misses it when widths vary wildly (27 vs 1),
+    # and single-line rules only treat repeated *symbols* as art,
+    # never repeated letters. Guards against swallowing chat: burst
+    # of >=4 non-empty lines, >=80% of them repetition-shaped
+    # (dominant char >=90% of the line's non-space chars), and real
+    # ink (a run of >=4 somewhere, or >=20 non-space chars total)
+    # so tiny repeated interjections ("y" x4, "ha" x4) stay chat.
+    # A single repeated-char line is never art on its own. Kaomoji
+    # rows are not this rule's job (high per-line diversity); bursts
+    # of them already collapse via the block/low-alpha rules.
+    if non_empty >= 4:
+        rep_lines = 0
+        total_ink = 0
+        longest_run = 0
+        for line in lines:
+            clean = strip_irc(str(line)).strip()
+            if not clean:
+                continue
+            ink = [c for c in clean if not c.isspace()]
+            if not ink:
+                continue
+            total_ink += len(ink)
+            counts: dict = {}
+            for c in ink:
+                counts[c] = counts.get(c, 0) + 1
+            if max(counts.values()) / len(ink) >= 0.9:
+                rep_lines += 1
+            run = 1
+            for a, b in zip(clean, clean[1:]):
+                run = run + 1 if a == b else 1
+                if run > longest_run:
+                    longest_run = run
+        if (rep_lines / non_empty >= 0.8
+                and (longest_run >= 4 or total_ink >= 20)):
+            return (True, "repeated_char_art", 0.85)
+
     # Rule 5: 2-line burst with high art concentration
     if total_lines == 2 and (art_line_count == 2 or avg_blocks >= 2.0 or avg_colors >= 4.0):
         return (True, "dense_art_pair", 0.80)
