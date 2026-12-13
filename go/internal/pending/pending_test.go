@@ -6,7 +6,6 @@ package pending
 import "testing"
 
 func TestF2IRCConnection(t *testing.T) { t.Skip("pending: f2 irc connection (spec step 2)") }
-func TestF3InboundEvents(t *testing.T) { t.Skip("pending: f3 inbound events (spec step 2)") }
 func TestF4ChannelState(t *testing.T)  { t.Skip("pending: f4 channel state (spec step 2)") }
 func TestF5BurstAnsi(t *testing.T)     { t.Skip("pending: f5 burst/ansi + shadow model (spec step 3)") }
 func TestF6Ingest(t *testing.T)        { t.Skip("pending: f6 ingest pipeline (spec step 3)") }
