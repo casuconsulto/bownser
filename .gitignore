@@ -68,5 +68,6 @@ Thumbs.db
 desktop.ini
 
 # SQLite archive + its token (runtime state, never committed)
-archive/
+# anchored: go/internal/archive is source, not runtime state
+/archive/
 archive.env

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ozmos343/bownser/go/internal/apiclient"
+	"github.com/ozmos343/bownser/go/internal/archive"
 	"github.com/ozmos343/bownser/go/internal/burst"
 	"github.com/ozmos343/bownser/go/internal/channelstate"
 	"github.com/ozmos343/bownser/go/internal/config"
@@ -59,8 +60,8 @@ type Daemon struct {
 	state     *channelstate.State
 	burst     *burst.Manager
 	sendQueue *sendqueue.Queue
-	ndjson    ndjsonLogger  // f9
-	drive     driveArchiver // f9
+	ndjson    *archive.NdjsonLogger
+	drive     *archive.DriveArchiver
 
 	// ingest buffer: bounded, drop-oldest, as python's deque
 	bufferMu  sync.Mutex
@@ -194,6 +195,10 @@ func (d *Daemon) HandleEvent(ev *irc.Event) error {
 			channel, ev.Type, ev.Nick, strings.TrimSpace(ev.Text))
 	}
 
+	// ndjson append: the enriched event, names included, so the
+	// cold log matches what the ui shows
+	d.logNDJSON(ev)
+
 	// names replies are state only, never log lines
 	if ev.Type == "names" || ev.Type == "names_end" {
 		return nil
@@ -203,8 +208,9 @@ func (d *Daemon) HandleEvent(ev *irc.Event) error {
 	return nil
 }
 
-// appendToIngest is _append_to_ingest_buffer: art_ids is stripped
-// from the ingest copy (the ndjson copy keeps it; f9), buffer is bounded
+// appendToIngest is _append_to_ingest_buffer: art summaries also
+// go to ndjson (with art_ids), art_ids stripped from the ingest
+// copy, buffer bounded
 // drop-oldest with a warning per drop.
 func (d *Daemon) appendToIngest(events []*irc.Event) {
 	if len(events) == 0 {
@@ -212,6 +218,12 @@ func (d *Daemon) appendToIngest(events []*irc.Event) {
 	}
 	ingestEvents := make([]*irc.Event, 0, len(events))
 	for _, ev := range events {
+		if len(ev.ArtLines) > 0 {
+			// summary to ndjson with art_ids, so the archive
+			// importer can collapse its index to the summary
+			// while the log keeps every raw line
+			d.logNDJSON(ev)
+		}
 		if ev.ArtIDs != nil {
 			clone := *ev
 			clone.ArtIDs = nil
@@ -357,20 +369,24 @@ type errorString string
 
 func (e errorString) Error() string { return string(e) }
 
-// logNDJSON appends to the daily archive log. f9 replaces this
-// stub with the real ndjson logger; call sites already match
-// python's (every inbound event, art summaries, echoes).
+// logNDJSON appends to the daily archive log, at python's call
+// sites: every inbound event (names included), art summaries,
+// outbound echoes.
 func (d *Daemon) logNDJSON(ev *irc.Event) {
 	if d.ndjson != nil {
 		d.ndjson.LogEvent(ev)
 	}
 }
 
-// f9 seams, stubbed until the archive slice lands.
-type ndjsonLogger interface{ LogEvent(ev *irc.Event) }
-type driveArchiver interface {
-	Start()
-	Stop()
+func (d *Daemon) initArchive() {
+	d.ndjson = archive.NewNdjsonLogger(d.cfg.LogDir, archive.Options{Logf: d.logf})
+	if d.cfg.ArchiveToDrive {
+		d.drive = archive.NewDriveArchiver(archive.DriveOptions{
+			LogDir:            d.cfg.LogDir,
+			FlushInterval:     time.Duration(d.cfg.ArchiveFlushIntervalSec) * time.Second,
+			FolderID:          d.cfg.DriveFolderID,
+			ServiceAccountKey: d.cfg.GoogleServiceAccountKey,
+			Logf:              d.logf,
+		})
+	}
 }
-
-func (d *Daemon) initArchive() {}

@@ -9,8 +9,8 @@ func TestF7Outbox(t *testing.T) { t.Skip("pending: f7 outbox/send queue (spec st
 func TestF8AICommand(t *testing.T) {
 	t.Skip("pending: f8 /ai bidipoqo contract pinned in INVENTORY.md (spec step 4)")
 }
-func TestF9Archive(t *testing.T) {
-	t.Skip("pending: f9 archive ndjson; f9b archive service port undecided (spec step 3)")
+func TestF9bArchiveService(t *testing.T) {
+	t.Skip("pending: f9b archive service port, undecided, lean leave python (spec open question)")
 }
 func TestF10Shutdown(t *testing.T)    { t.Skip("pending: f10 graceful shutdown (spec step 3)") }
 func TestF11Operability(t *testing.T) { t.Skip("pending: f11 rss/version/logs (spec step 5)") }
