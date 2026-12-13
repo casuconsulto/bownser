@@ -43,11 +43,18 @@ scripts and prototypes, js for web.
   commits github does not have (the box has no github auth): the
   `/ai` command + bidipoqo chaining, the ansi repeated-char rule
   (f52b506), the art shadow model, archive service work, readme
-  updates. python suite on the box: 150/150. github clone: 56 test
+  updates. python suite on the box: 150/150 at last recorded run; inventory dec 13 counts 157 test methods in 16 files (see go/INVENTORY.md). github clone: 56 test
   methods, ~2,300 lines of daemon across `bouncer/` + `main.py`.
   **build step 0 is inventorying the box checkout and getting it
   synced to github; the port is from the box source, never from the
-  stale github copy.**
+  stale github copy.** amendment dec 13: inventory done
+  (go/INVENTORY.md, read-only); the sync itself is blocked on oz's
+  explicit go-ahead after an execution-risk check flagged the box
+  repo content. box head 23963aa, api-base default already cut over
+  to hardchats.casuconsulto.click, OUTBOX_POLL_MS default 300,
+  archive service is archive_service.py + archive_index.py
+  (sqlite/fts5, 127.0.0.1:8014, bearer token), plus a kv prune
+  tool/timer the spec did not know about.
 - shape: stdlib-only python 3.11+, one `.env`, systemd `bouncer`
   service on the cloudzy box (1gb ram, 1 vcpu, ~515mb available
   post-hardening, 2gb swap; bouncer capped 48/80mb, oom-protected).
