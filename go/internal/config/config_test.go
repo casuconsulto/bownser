@@ -1,0 +1,156 @@
+// translated from go/tests/spec/bouncer-port.ptest f1, mirroring
+// tests/test_config.py plus box-source defaults (go/INVENTORY.md).
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func ptr(s string) *string { return &s }
+
+func lookupFrom(m map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
+}
+
+func TestParseHelpers(t *testing.T) {
+	for _, c := range []struct {
+		in   *string
+		def  bool
+		want bool
+	}{
+		{ptr("true"), false, true},
+		{ptr("1"), false, true},
+		{ptr("YES"), false, true},
+		{ptr("on"), false, true},
+		{ptr("false"), true, false},
+		{ptr("0"), true, false},
+		{nil, false, false},
+		{nil, true, true},
+	} {
+		if got := ParseBool(c.in, c.def); got != c.want {
+			t.Errorf("ParseBool(%v,%v)=%v want %v", c.in, c.def, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		in   *string
+		want int
+	}{
+		{ptr("123"), 123},
+		{ptr("invalid"), 10},
+		{ptr(""), 10},
+		{nil, 10},
+	} {
+		if got := ParseInt(c.in, 10); got != c.want {
+			t.Errorf("ParseInt(%v)=%d want %d", c.in, got, c.want)
+		}
+	}
+	if got := ParseFloat(ptr("2.5"), 1.5); got != 2.5 {
+		t.Errorf("ParseFloat=%v want 2.5", got)
+	}
+	if got := ParseFloat(ptr("junk"), 1.5); got != 1.5 {
+		t.Errorf("ParseFloat junk=%v want 1.5", got)
+	}
+}
+
+func TestLoadEnvFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	content := "\n# comment\nIRC_SERVER=chat.freenode.net\nIRC_PORT=6667\n" +
+		"IRC_TLS=false\nIRC_CHANNELS=\"#chan1, #chan2\"\n" +
+		"QUOTED_VAL=\"some value\"\nSINGLE_QUOTED='another value'\nNOEQUALS\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := LoadEnvFile(path)
+	for k, want := range map[string]string{
+		"IRC_SERVER": "chat.freenode.net", "IRC_PORT": "6667",
+		"IRC_TLS": "false", "QUOTED_VAL": "some value",
+		"SINGLE_QUOTED": "another value",
+	} {
+		if data[k] != want {
+			t.Errorf("%s=%q want %q", k, data[k], want)
+		}
+	}
+	if got := LoadEnvFile(filepath.Join(t.TempDir(), "missing")); len(got) != 0 {
+		t.Errorf("missing file: got %v want empty", got)
+	}
+}
+
+// f1: defaults are the box defaults, every key.
+func TestDefaults(t *testing.T) {
+	cfg := FromEnv(filepath.Join(t.TempDir(), "missing"), lookupFrom(nil))
+	want := Config{
+		IRCServer: "irc.libera.chat", IRCPort: 6697, IRCTLS: true,
+		IRCNick: "bouncer_bot", IRCUser: "bouncer_bot",
+		IRCRealname: "IRC Bouncer Daemon", IRCChannels: []string{"#test"},
+		BouncerAPIBase:  "https://hardchats.casuconsulto.click/api/bouncer",
+		BidipoqoAPIBase: "https://api.casuconsulto.click/bidipoqo/api/bidipoqo",
+		IngestFlushMS:   300, OutboxPollMS: 300, MaxHistoryPerChan: 500,
+		MaxIngestBufferSize: 5000, IRCSendDelayMS: 700,
+		BurstDetectionEnabled: true, BurstWindowSec: 1.5, BurstMaxSize: 100,
+		ArtModelShadowEnabled:   true,
+		ArtModelShadowLogPath:   "logs/art-model-shadow.ndjson",
+		ArtModelShadowMaxBytes:  10 * 1024 * 1024,
+		ArchiveFlushIntervalSec: 3600, LogDir: "logs",
+	}
+	if !reflect.DeepEqual(cfg, want) {
+		t.Errorf("defaults mismatch\n got %+v\nwant %+v", cfg, want)
+	}
+}
+
+// f1: env overrides, .env overlay, empty-counts-as-unset, tls
+// default follows port, user defaults to nick, slash stripping.
+func TestFromEnvOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte(
+		"IRC_SERVER=file.example\nIRC_NICK=filenick\nLOG_DIR=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := FromEnv(path, lookupFrom(map[string]string{
+		"IRC_SERVER": "irc.custom.org", "IRC_PORT": "7000",
+		"IRC_CHANNELS": "#dev,#ops", "BOUNCER_API_BASE": "https://custom.api/v1/",
+		"IRC_SEND_DELAY_MS": "500", "IRC_TLS": "",
+	}))
+	if cfg.IRCServer != "irc.custom.org" || cfg.IRCPort != 7000 ||
+		cfg.IRCSendDelayMS != 500 {
+		t.Errorf("override mismatch: %+v", cfg)
+	}
+	if !reflect.DeepEqual(cfg.IRCChannels, []string{"#dev", "#ops"}) {
+		t.Errorf("channels %v", cfg.IRCChannels)
+	}
+	if cfg.BouncerAPIBase != "https://custom.api/v1" {
+		t.Errorf("api base %q", cfg.BouncerAPIBase)
+	}
+	if cfg.IRCNick != "filenick" || cfg.IRCUser != "filenick" {
+		t.Errorf("nick/user %q/%q want filenick/filenick", cfg.IRCNick, cfg.IRCUser)
+	}
+	if cfg.IRCTLS {
+		t.Errorf("tls should default false on port 7000")
+	}
+	if cfg.LogDir != "logs" {
+		t.Errorf("empty LOG_DIR in .env should count unset, got %q", cfg.LogDir)
+	}
+}
+
+// f1: never a config that ran python fails in go — junk values
+// fall back, empty channels reset, nothing errors.
+func TestJunkFallsBack(t *testing.T) {
+	cfg := FromEnv(filepath.Join(t.TempDir(), "missing"), lookupFrom(map[string]string{
+		"IRC_PORT": "notaport", "IRC_CHANNELS": " , ,",
+		"BURST_WINDOW_SEC": "soon", "INGEST_FLUSH_MS": "-5",
+	}))
+	if cfg.IRCPort != 6697 || !cfg.IRCTLS {
+		t.Errorf("port/tls %d/%v want 6697/true", cfg.IRCPort, cfg.IRCTLS)
+	}
+	if !reflect.DeepEqual(cfg.IRCChannels, []string{"#test"}) {
+		t.Errorf("channels %v want [#test]", cfg.IRCChannels)
+	}
+	if cfg.BurstWindowSec != 1.5 {
+		t.Errorf("burst window %v want 1.5", cfg.BurstWindowSec)
+	}
+	if cfg.IngestFlushMS != -5 {
+		t.Errorf("python accepts -5 verbatim, got %d", cfg.IngestFlushMS)
+	}
+}
