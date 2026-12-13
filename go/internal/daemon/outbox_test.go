@@ -94,6 +94,7 @@ func TestOutboundPollingPacingAndAck(t *testing.T) {
 		OnAck: d.handleAck, OnEcho: d.handleOutboundEcho,
 		Logf: func(string, ...any) {},
 	})
+	outboxAPI.outboxOnce = true
 	outboxAPI.outbox = []apiclient.OutboxItem{
 		{ID: "out-1", Channel: "#test_chan", Text: "Outbound 1", Kind: "privmsg"},
 		{ID: "out-2", Channel: "#test_chan", Text: "Outbound 2\nLine B", Kind: "privmsg"},
@@ -155,6 +156,7 @@ func TestOutboundPollingPacingAndAck(t *testing.T) {
 
 func TestOutboxSkipsPollWhileDisconnected(t *testing.T) {
 	d, _, outboxAPI := newTestDaemon(t)
+	outboxAPI.outboxOnce = true
 	outboxAPI.outbox = []apiclient.OutboxItem{
 		{ID: "out-1", Channel: "#c", Text: "hi", Kind: "privmsg"},
 	}
@@ -194,6 +196,7 @@ func TestInterceptHookConsumesAndOwnsAck(t *testing.T) {
 		OnAck: d.handleAck, OnEcho: d.handleOutboundEcho,
 		Logf: func(string, ...any) {},
 	})
+	outboxAPI.outboxOnce = true
 	outboxAPI.outbox = []apiclient.OutboxItem{
 		{ID: "ai-1", Channel: "#test_chan", Text: "/ai do a thing", Kind: "message"},
 		{ID: "chat-1", Channel: "#test_chan", Text: "plain chat", Kind: "message"},
@@ -254,5 +257,20 @@ func TestEchoCarriesOwnPrefix(t *testing.T) {
 	buffered = d.bufferEvents()
 	if buffered[len(buffered)-1].Type != "action" {
 		t.Fatalf("action echo type = %q", buffered[len(buffered)-1].Type)
+	}
+}
+
+func TestOutboxDedupesInFlightAcrossPolls(t *testing.T) {
+	d, _, outboxAPI := newTestDaemon(t)
+	outboxAPI.outbox = []apiclient.OutboxItem{
+		{ID: "out-1", Channel: "#test_chan", Text: "once", Kind: "privmsg"},
+	}
+	d.connectedFn = func() bool { return true }
+	// send queue not started: message stays in-flight, second poll
+	// of the same item must not enqueue it again
+	d.outboxCycle(context.Background(), 0.05, 0.05)
+	d.outboxCycle(context.Background(), 0.05, 0.05)
+	if d.sendQueue.PendingCount() != 1 {
+		t.Fatalf("pending = %d, want 1 (deduped)", d.sendQueue.PendingCount())
 	}
 }

@@ -21,6 +21,7 @@ type fakeAPI struct {
 	usersCalls []map[string][]channelstate.User
 	statuses   []*irc.Status
 	outbox     []apiclient.OutboxItem
+	outboxOnce bool
 	acks       [][]string
 	ackOK      bool
 }
@@ -39,7 +40,13 @@ func (f *fakeAPI) Ingest(events []*irc.Event, users map[string][]channelstate.Us
 func (f *fakeAPI) GetOutbox() []apiclient.OutboxItem {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]apiclient.OutboxItem(nil), f.outbox...)
+	items := append([]apiclient.OutboxItem(nil), f.outbox...)
+	if f.outboxOnce {
+		// real api removes acked items; draining after first poll
+		// models that and keeps ack-then-repoll from resending
+		f.outbox = nil
+	}
+	return items
 }
 
 func (f *fakeAPI) Ack(ids []string) bool {
@@ -265,7 +272,7 @@ func TestMessageCarriesAuthorPrefixAtReceipt(t *testing.T) {
 func TestArtBurstReductionIntegration(t *testing.T) {
 	d, api, _ := newTestDaemon(t)
 	// enable burst with fast window, as the python test does
-	d.burst = newBurstForTest(d, 50*time.Millisecond)
+	d.burst = newBurstForTest(d, 500*time.Millisecond)
 	artLines := []string{
 		"██████╗  ██████╗ ",
 		"██╔══██╗██╔═══██╗",

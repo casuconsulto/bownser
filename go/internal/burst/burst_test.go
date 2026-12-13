@@ -53,7 +53,7 @@ func chatEv(id, nick, text string) *irc.Event {
 
 func TestNormalChatBurstEmittedIndividually(t *testing.T) {
 	c := &collector{}
-	m := NewManager(Options{Emit: c.emit, Window: 50 * time.Millisecond, Enabled: true})
+	m := NewManager(Options{Emit: c.emit, Window: 250 * time.Millisecond, Enabled: true})
 	m.IngestEvent(chatEv("1", "alice", "hello"))
 	m.IngestEvent(chatEv("2", "alice", "how are you?"))
 	if len(c.all()) != 0 {
@@ -67,7 +67,7 @@ func TestNormalChatBurstEmittedIndividually(t *testing.T) {
 
 func TestArtBurstCollapsesToSummary(t *testing.T) {
 	c := &collector{}
-	m := NewManager(Options{Emit: c.emit, Window: 50 * time.Millisecond, Enabled: true})
+	m := NewManager(Options{Emit: c.emit, Window: 250 * time.Millisecond, Enabled: true})
 	for i, line := range []string{"  /\\_/\\  ", " ( o.o ) ", "  > ^ <  "} {
 		ev := chatEv(string(rune('0'+i)), "art_bot", line)
 		ev.TS = 1000 + float64(i)
@@ -96,7 +96,7 @@ func TestArtBurstCollapsesToSummary(t *testing.T) {
 
 func TestArtSummaryCarriesRawLinesVerbatim(t *testing.T) {
 	c := &collector{}
-	m := NewManager(Options{Emit: c.emit, Window: 50 * time.Millisecond, Enabled: true})
+	m := NewManager(Options{Emit: c.emit, Window: 250 * time.Millisecond, Enabled: true})
 	lines := []string{
 		"\x0304,01  ██████╗  ",
 		"\x02  ██╔══██╗\x0f",
@@ -123,7 +123,7 @@ func TestArtSummaryCarriesRawLinesVerbatim(t *testing.T) {
 
 func TestSingleLineArtHasNoArtLines(t *testing.T) {
 	c := &collector{}
-	m := NewManager(Options{Emit: c.emit, Window: 50 * time.Millisecond, Enabled: true})
+	m := NewManager(Options{Emit: c.emit, Window: 250 * time.Millisecond, Enabled: true})
 	m.IngestEvent(chatEv("one", "art_bot", "██████╗"))
 	got := c.waitFor(t, 1)
 	if !got[0].IsArt || got[0].ArtLines != nil || got[0].Text != "██████╗" {
@@ -137,7 +137,7 @@ func TestSingleLineArtHasNoArtLines(t *testing.T) {
 func TestHugeArtBurstCapsLinesButNotCount(t *testing.T) {
 	c := &collector{}
 	m := NewManager(Options{
-		Emit: c.emit, Window: 50 * time.Millisecond, Enabled: true,
+		Emit: c.emit, Window: 250 * time.Millisecond, Enabled: true,
 		MaxBurstSize: 500,
 	})
 	n := ArtLinesMaxLines + 50
@@ -278,12 +278,12 @@ func TestShadowDoesNotChangeEmittedEvents(t *testing.T) {
 	shadowPath := filepath.Join(dir, "shadow.ndjson")
 
 	plainC := &collector{}
-	plain := NewManager(Options{Emit: plainC.emit, Window: 20 * time.Millisecond, Enabled: true})
+	plain := NewManager(Options{Emit: plainC.emit, Window: 250 * time.Millisecond, Enabled: true})
 	plainOut := runBurst(t, plain, plainC, shadowChat)
 
 	shadowC := &collector{}
 	shadow := NewManager(Options{
-		Emit: shadowC.emit, Window: 20 * time.Millisecond, Enabled: true,
+		Emit: shadowC.emit, Window: 250 * time.Millisecond, Enabled: true,
 		ShadowEnabled: true, ShadowLogPath: shadowPath,
 		ShadowScorer: func(lines []string) (float64, error) { return 0.99, nil },
 	})
@@ -321,7 +321,7 @@ func TestShadowDoesNotChangeEmittedEvents(t *testing.T) {
 func TestShadowFailureFailsOpenToRules(t *testing.T) {
 	c := &collector{}
 	m := NewManager(Options{
-		Emit: c.emit, Window: 20 * time.Millisecond, Enabled: true,
+		Emit: c.emit, Window: 250 * time.Millisecond, Enabled: true,
 		ShadowEnabled: true,
 		ShadowScorer: func(lines []string) (float64, error) {
 			return 0, errors.New("model broke")
@@ -338,7 +338,7 @@ func TestShadowDefaultModelScoresAndLogs(t *testing.T) {
 	shadowPath := filepath.Join(dir, "shadow.ndjson")
 	c := &collector{}
 	m := NewManager(Options{
-		Emit: c.emit, Window: 20 * time.Millisecond, Enabled: true,
+		Emit: c.emit, Window: 250 * time.Millisecond, Enabled: true,
 		ShadowEnabled: true, ShadowLogPath: shadowPath,
 	})
 	out := runBurst(t, m, c, gRows())

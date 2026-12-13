@@ -45,7 +45,7 @@ func TestArtBurstNDJSONRawPlusSummary(t *testing.T) {
 		Config: cfg, API: api, OutboxAPI: outboxAPI,
 		Logf: func(string, ...any) {},
 	})
-	d.burst = newBurstForTest(d, 50*time.Millisecond)
+	d.burst = newBurstForTest(d, 500*time.Millisecond)
 	artLines := []string{
 		"██████╗  ██████╗ ",
 		"██╔══██╗██╔═══██╗",

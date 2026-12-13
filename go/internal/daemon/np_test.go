@@ -119,6 +119,7 @@ func TestNPCommandConsumedAndAcked(t *testing.T) {
 		OnAck: d.handleAck, OnEcho: d.handleOutboundEcho,
 		Logf: func(string, ...any) {},
 	})
+	outboxAPI.outboxOnce = true
 	outboxAPI.outbox = []apiclient.OutboxItem{
 		{ID: "np-1", Channel: "#test_chan", Text: "/np", Kind: "message"},
 	}
@@ -156,6 +157,7 @@ func TestNPCommandSilentWhenNothingPlaying(t *testing.T) {
 		OnAck: d.handleAck, OnEcho: d.handleOutboundEcho,
 		Logf: func(string, ...any) {},
 	})
+	outboxAPI.outboxOnce = true
 	outboxAPI.outbox = []apiclient.OutboxItem{
 		{ID: "np-1", Channel: "#test_chan", Text: "/np true", Kind: "privmsg"},
 	}
