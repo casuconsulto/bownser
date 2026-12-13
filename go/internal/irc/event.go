@@ -25,6 +25,17 @@ type Event struct {
 	Prefix  *string        `json:"prefix,omitempty"`
 	Extra   map[string]any `json:"extra,omitempty"`
 
+	// burst/art fields (f5), present only on art events, exactly as
+	// python's summary/single-line dicts carry them. ArtIDs is
+	// daemon-internal: the archive ndjson keeps it, ingest strips it.
+	IsArt      bool     `json:"is_art,omitempty"`
+	BurstCount int      `json:"burst_count,omitempty"`
+	ArtLines   []string `json:"art_lines,omitempty"`
+	ArtIDs     []string `json:"art_ids,omitempty"`
+	ArtReason  string   `json:"art_reason,omitempty"`
+	// Echo marks daemon-synthesized outbound echo events (f7).
+	Echo bool `json:"echo,omitempty"`
+
 	Raw string `json:"-"`
 }
 

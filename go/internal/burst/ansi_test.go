@@ -1,0 +1,167 @@
+// f5 intake translated from tests/test_ansi_filter.py (box source
+// wins where they disagree; they don't here).
+package burst
+
+import "testing"
+
+func TestStripIRC(t *testing.T) {
+	text := "\x02Bold\x0f \x0304,01RedOnBlack\x03 \x1fUnderline\x1f"
+	if got := StripIRC(text); got != "Bold RedOnBlack Underline" {
+		t.Fatalf("StripIRC = %q", got)
+	}
+	if got := StripIRC(""); got != "" {
+		t.Fatalf("StripIRC empty = %q", got)
+	}
+}
+
+func TestSingleLineArt(t *testing.T) {
+	art := []string{
+		"████████████",
+		"┌──────────┐",
+		"\x0304R\x0307A\x0308I\x0309N\x0312B\x0313O\x0306W",
+		"----------------------------------------",
+		"========================================",
+		"////////////////////////////////////////",
+		".:*~*:._.:*~*:._.:*~*:._.:*~*:.",
+	}
+	for _, line := range art {
+		if !IsSingleLineArt(line) {
+			t.Errorf("IsSingleLineArt(%q) = false, want true", line)
+		}
+	}
+	chat := []string{
+		"Hey what's up everyone?",
+		"Check out this link: https://example.com",
+		"",
+	}
+	for _, line := range chat {
+		if IsSingleLineArt(line) {
+			t.Errorf("IsSingleLineArt(%q) = true, want false", line)
+		}
+	}
+}
+
+func TestClassifyBurstBlockArt(t *testing.T) {
+	lines := []string{
+		"██████╗  ██████╗ ██╗   ██╗███╗   ██╗███████╗",
+		"██╔══██╗██╔═══██╗██║   ██║████╗  ██║██╔════╝",
+		"██████╔╝██║   ██║██║   ██║██║╚██╗██║╚════██║",
+		"██╔══██╗██║   ██║██║   ██║██║╚██╗██║╚════██║",
+		"██████╔╝╚██████╔╝╚██████╔╝██║ ╚████║███████║",
+	}
+	isArt, reason, conf := ClassifyBurst(lines)
+	if !isArt || (reason != "block_art" && reason != "mixed_art") || conf < 0.8 {
+		t.Fatalf("ClassifyBurst = %v %q %v", isArt, reason, conf)
+	}
+}
+
+func TestClassifyBurstASCIIArt(t *testing.T) {
+	isArt, reason, _ := ClassifyBurst([]string{"  /\\_/\\  ", " ( o.o ) ", "  > ^ <  "})
+	if !isArt || reason != "ascii_art" {
+		t.Fatalf("ClassifyBurst = %v %q", isArt, reason)
+	}
+}
+
+func TestClassifyBurstNormalChat(t *testing.T) {
+	isArt, reason, _ := ClassifyBurst([]string{
+		"hey guys",
+		"did you see that release yesterday?",
+		"i was testing it out on windows and it worked great",
+	})
+	if isArt || reason != "normal_text" {
+		t.Fatalf("ClassifyBurst = %v %q", isArt, reason)
+	}
+}
+
+func TestClassifyBurstFigletArt(t *testing.T) {
+	figlet := []string{
+		"cuuu....uK", "888888888", `8*888**"`, "> .....", `Lz" ^888Nu`,
+		"F '8888k", ".. 88888>", "@888L 88888", "'8888F 8888F",
+		`8F" d888"`, `^"===* "` + "`",
+	}
+	isArt, reason, _ := ClassifyBurst(figlet)
+	if !isArt || reason != "figlet_art" {
+		t.Fatalf("ClassifyBurst = %v %q", isArt, reason)
+	}
+}
+
+func TestClassifyBurstRapidChatNotFiglet(t *testing.T) {
+	isArt, reason, _ := ClassifyBurst([]string{
+		"hey did you see the game last night",
+		"yeah it was wild honestly",
+		"the ending especially, unreal",
+		"we should watch the next one together",
+		"for sure, your place or mine",
+		"mine, i will grab snacks on the way",
+	})
+	if isArt || reason != "normal_text" {
+		t.Fatalf("ClassifyBurst = %v %q", isArt, reason)
+	}
+}
+
+func gRows() []string {
+	g27 := "ggggggggggggggggggggggggggg"
+	return []string{g27, g27, "g", "g", g27, g27, " g", " g", " g", " g", g27, g27}
+}
+
+func TestClassifyBurstRepeatedCharArt(t *testing.T) {
+	isArt, reason, _ := ClassifyBurst(gRows())
+	if !isArt || reason != "repeated_char_art" {
+		t.Fatalf("ClassifyBurst = %v %q", isArt, reason)
+	}
+	isArt, reason, _ = ClassifyBurst([]string{
+		"g g g g g g g g", "g g g g g g g g", "g", " g", "g g g g g g g g",
+	})
+	if !isArt || reason != "repeated_char_art" {
+		t.Fatalf("dotted ClassifyBurst = %v %q", isArt, reason)
+	}
+}
+
+func TestRepeatedCharNegatives(t *testing.T) {
+	if isArt, _, _ := ClassifyBurst([]string{"ggggggggggggggggggggggggggg"}); isArt {
+		t.Fatal("single repeated line classified art")
+	}
+	isArt, reason, _ := ClassifyBurst([]string{
+		"gggggggggggg", "lol that was great",
+		"anyway what were we saying", "right the deploy thing",
+	})
+	if isArt || reason != "normal_text" {
+		t.Fatalf("mixed = %v %q", isArt, reason)
+	}
+	for _, burst := range [][]string{
+		{"y", "y", "y", "y"},
+		{"ha", "ha", "ha", "ha"},
+		{"ok", "ok", "ok", "ok", "ok"},
+	} {
+		if isArt, _, _ := ClassifyBurst(burst); isArt {
+			t.Fatalf("tiny interjections %v classified art", burst)
+		}
+	}
+	kaomoji := "(╯°□°)╯"
+	if isArt, _, _ := ClassifyBurst([]string{kaomoji, kaomoji, kaomoji, kaomoji}); !isArt {
+		t.Fatal("kaomoji flood not art (block/low-alpha rules should catch)")
+	}
+}
+
+func TestSeparatorAndEllipsisBurstsStillArt(t *testing.T) {
+	for _, burst := range [][]string{
+		{"========", "========", "========", "========"},
+		{"....", "....", "....", "...."},
+	} {
+		if isArt, _, _ := ClassifyBurst(burst); !isArt {
+			t.Fatalf("%v not art", burst)
+		}
+	}
+}
+
+func TestClassifyEmptyAndAllEmpty(t *testing.T) {
+	if isArt, reason, conf := ClassifyBurst(nil); isArt || reason != "empty" || conf != 0 {
+		t.Fatalf("empty = %v %q %v", isArt, reason, conf)
+	}
+	if isArt, reason, _ := ClassifyBurst([]string{"", "  ", ""}); isArt || reason != "all_empty" {
+		t.Fatalf("all_empty = %v %q", isArt, reason)
+	}
+	if isArt, reason, conf := ClassifyBurst([]string{"████"}); !isArt || reason != "single_line_art" || conf != 1.0 {
+		t.Fatalf("single art = %v %q %v", isArt, reason, conf)
+	}
+}
