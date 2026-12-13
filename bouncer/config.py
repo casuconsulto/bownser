@@ -76,7 +76,7 @@ class BouncerConfig:
     irc_channels: List[str] = field(default_factory=lambda: ["#test"])
 
     # API Sync settings
-    bouncer_api_base: str = "https://casuconsulto.click/api/bouncer"
+    bouncer_api_base: str = "https://hardchats.casuconsulto.click/api/bouncer"
     bouncer_api_token: str = ""
     # bidipoqo machine bearer for the /ai command: submit + status
     # polling (see ai_command.py); token unset = submit fails and
@@ -158,7 +158,7 @@ class BouncerConfig:
             irc_sasl_pass=get_val("IRC_SASL_PASS"),
             irc_channels=channels,
             bouncer_api_base=get_val(
-                "BOUNCER_API_BASE", "https://casuconsulto.click/api/bouncer"
+                "BOUNCER_API_BASE", "https://hardchats.casuconsulto.click/api/bouncer"
             ).rstrip("/"),
             bouncer_api_token=get_val("BOUNCER_API_TOKEN", "") or "",
             bidipoqo_api_base=get_val(
