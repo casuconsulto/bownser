@@ -16,6 +16,7 @@ import (
 	"github.com/ozmos343/bownser/go/internal/channelstate"
 	"github.com/ozmos343/bownser/go/internal/config"
 	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/ozmos343/bownser/go/internal/sendqueue"
 )
 
 // API is the hardchats api surface the daemon uses. the real
@@ -54,9 +55,12 @@ type Daemon struct {
 	logf   func(format string, args ...any)
 	opts   Options
 
-	client *irc.Client
-	state  *channelstate.State
-	burst  *burst.Manager
+	client    *irc.Client
+	state     *channelstate.State
+	burst     *burst.Manager
+	sendQueue *sendqueue.Queue
+	ndjson    ndjsonLogger  // f9
+	drive     driveArchiver // f9
 
 	// ingest buffer: bounded, drop-oldest, as python's deque
 	bufferMu  sync.Mutex
@@ -125,6 +129,8 @@ func New(opts Options) *Daemon {
 	})
 	d.connectedFn = d.client.IsConnected
 	d.burst = d.newBurst()
+	d.initSendQueue()
+	d.initArchive()
 	return d
 }
 
@@ -350,3 +356,21 @@ var errHeartbeat = errorString("heartbeat ingest failed")
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+// logNDJSON appends to the daily archive log. f9 replaces this
+// stub with the real ndjson logger; call sites already match
+// python's (every inbound event, art summaries, echoes).
+func (d *Daemon) logNDJSON(ev *irc.Event) {
+	if d.ndjson != nil {
+		d.ndjson.LogEvent(ev)
+	}
+}
+
+// f9 seams, stubbed until the archive slice lands.
+type ndjsonLogger interface{ LogEvent(ev *irc.Event) }
+type driveArchiver interface {
+	Start()
+	Stop()
+}
+
+func (d *Daemon) initArchive() {}
