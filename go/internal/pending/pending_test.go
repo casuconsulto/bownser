@@ -5,8 +5,7 @@ package pending
 
 import "testing"
 
-func TestF6Ingest(t *testing.T)    { t.Skip("pending: f6 ingest pipeline (spec step 3)") }
-func TestF7Outbox(t *testing.T)    { t.Skip("pending: f7 outbox/send queue (spec step 3)") }
+func TestF7Outbox(t *testing.T) { t.Skip("pending: f7 outbox/send queue (spec step 3)") }
 func TestF8AICommand(t *testing.T) {
 	t.Skip("pending: f8 /ai bidipoqo contract pinned in INVENTORY.md (spec step 4)")
 }
