@@ -161,6 +161,9 @@ class BouncerDaemon:
             window_sec=self.config.burst_window_sec,
             enabled=self.config.burst_detection_enabled,
             max_burst_size=self.config.burst_max_size,
+            shadow_enabled=self.config.art_model_shadow_enabled,
+            shadow_log_path=self.config.art_model_shadow_log_path,
+            shadow_max_bytes=self.config.art_model_shadow_max_bytes,
         )
 
         # Background tasks

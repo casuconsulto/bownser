@@ -1,5 +1,9 @@
 import asyncio
+import copy
+import json
+import tempfile
 import time
+from pathlib import Path
 import unittest
 
 from bouncer.burst import (
@@ -194,6 +198,79 @@ class TestBurstManager(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(emitted), 1)
         self.assertEqual(emitted[0]["id"], "1")
+
+
+SHADOW_G_ROWS = ["g" * 27, "g" * 27, "g", "g", "g" * 27, "g" * 27,
+                 " g", " g", " g", " g", "g" * 27, "g" * 27]
+SHADOW_CHAT = [
+    "that deploy finally went through",
+    "nice, did the token verify live?",
+    "yep, and the badge shows on canonical",
+    "cool, i will poke at it after lunch",
+]
+
+
+class TestBurstShadowIntegration(unittest.IsolatedAsyncioTestCase):
+    async def _run_burst(self, manager, lines):
+        emitted = []
+
+        async def emit(events):
+            emitted.extend(copy.deepcopy(events))
+
+        manager.emit_fn = emit
+        for i, line in enumerate(lines):
+            await manager.ingest_event({
+                "id": str(i),
+                "type": "privmsg",
+                "channel": "#chan",
+                "nick": "alice",
+                "text": line,
+                "ts": 1000.0 + i,
+            })
+        await asyncio.sleep(0.3)
+        return emitted
+
+    async def test_shadow_does_not_change_emitted_events(self):
+        with tempfile.TemporaryDirectory() as td:
+            plain = BurstManager(
+                emit_fn=lambda events: asyncio.sleep(0),
+                window_sec=0.02,
+                shadow_enabled=False,
+            )
+            shadow = BurstManager(
+                emit_fn=lambda events: asyncio.sleep(0),
+                window_sec=0.02,
+                shadow_enabled=True,
+                shadow_log_path=str(Path(td) / "shadow.ndjson"),
+                shadow_scorer=lambda lines: 0.99,
+            )
+            self.assertEqual(
+                await self._run_burst(plain, SHADOW_CHAT),
+                await self._run_burst(shadow, SHADOW_CHAT),
+            )
+            record = json.loads(
+                (Path(td) / "shadow.ndjson").read_text(encoding="utf-8")
+            )
+            self.assertFalse(record["rule_is_art"])
+            self.assertTrue(record["model_is_art"])
+            self.assertFalse(record["agree"])
+            self.assertEqual(record["lines"], SHADOW_CHAT)
+
+    async def test_shadow_failure_fails_open_to_rules(self):
+        def explode(lines):
+            raise RuntimeError("model broke")
+
+        manager = BurstManager(
+            emit_fn=lambda events: asyncio.sleep(0),
+            window_sec=0.02,
+            shadow_enabled=True,
+            shadow_scorer=explode,
+        )
+        emitted = await self._run_burst(manager, SHADOW_G_ROWS)
+        self.assertEqual(len(emitted), 1)
+        self.assertTrue(emitted[0]["is_art"])
+        self.assertEqual(emitted[0]["art_reason"], "repeated_char_art")
+
 
 
 if __name__ == "__main__":

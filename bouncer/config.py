@@ -98,6 +98,11 @@ class BouncerConfig:
     burst_detection_enabled: bool = True
     burst_window_sec: float = 1.5
     burst_max_size: int = 100
+    # Shadow ansi-art model: scores + logs beside the rules, never
+    # decides. Set ART_MODEL_SHADOW_ENABLED=false to disable instantly.
+    art_model_shadow_enabled: bool = True
+    art_model_shadow_log_path: str = "logs/art-model-shadow.ndjson"
+    art_model_shadow_max_bytes: int = 10 * 1024 * 1024
 
     # Cold Archival settings
     archive_to_drive: bool = False
@@ -169,6 +174,15 @@ class BouncerConfig:
             burst_detection_enabled=parse_bool(get_val("BURST_DETECTION_ENABLED"), True),
             burst_window_sec=parse_float(get_val("BURST_WINDOW_SEC"), 1.5),
             burst_max_size=parse_int(get_val("BURST_MAX_SIZE"), 100),
+            art_model_shadow_enabled=parse_bool(
+                get_val("ART_MODEL_SHADOW_ENABLED"), True
+            ),
+            art_model_shadow_log_path=get_val(
+                "ART_MODEL_SHADOW_LOG_PATH", "logs/art-model-shadow.ndjson"
+            ) or "logs/art-model-shadow.ndjson",
+            art_model_shadow_max_bytes=parse_int(
+                get_val("ART_MODEL_SHADOW_MAX_BYTES"), 10 * 1024 * 1024
+            ),
             archive_to_drive=parse_bool(get_val("ARCHIVE_TO_DRIVE"), False),
             archive_flush_interval_sec=parse_int(
                 get_val("ARCHIVE_FLUSH_INTERVAL_SEC"), 3600
