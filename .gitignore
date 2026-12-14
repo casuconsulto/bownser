@@ -71,3 +71,6 @@ desktop.ini
 # anchored: go/internal/archive is source, not runtime state
 /archive/
 archive.env
+
+# go daemon binary installed at repo root on the box (cutover)
+/bownser
