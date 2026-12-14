@@ -82,6 +82,45 @@ command/pacing/sanitization/echo semantics as kv outbox);
 ws ids ack as send_state, the shape f22's queue publishes.
 mark_read in-memory only until f22.
 
-deploy next step (oz/parent approval): binary swap + restart
-bouncer-go (brief irc reconnect), verify wss through both
-caddy hops: unauthed 401, authed hello, live event.
+## f22 persistent outbox (built dec 14 2026, deploy held by oz
+## so f21+f22 ship together)
+
+storage decision (labeled in internal/outboxstore): stdlib
+append-only journal + snapshot compaction, not sqlite
+(modernc = huge dep tree, mattn = cgo; both break the zero-dep
+static binary for a queue with no queries) and not kv (network
+dep for a local queue). one json record per line, crc32 per
+record, fsync on enqueue/ack/mark_read. open truncates at the
+first torn/corrupt record. compaction = snapshot temp file +
+fsync + rename + dir fsync when >256KiB and mostly dead.
+
+semantics: ws publishes and kv outbox items journal before
+dispatch (ws ack envelope now means persisted); journal ack
+fsyncs before send_state sent / kv ack; at-least-once (crash
+between wire send and journal ack = one duplicate on replay).
+pending replays in journal order on boot; wire failures stay
+pending and redispatch on a 1s retry tick once irc is up.
+dedupe by id (ws:<client_id> / kv id): pending dup = one send,
+acked dup within the 1000-id tombstone ring = send_state sent
+republished / kv acked without resending. cap 5000 pending
+(BOWNSER_OUTBOX_MAX), overflow refuses (ws error envelope, kv
+item left for next poll), never drop-oldest. mark_read
+journaled before broadcast; hello markers survive restart.
+derived messages (np line, ai result, id "") not journaled;
+their command item is, until its ack.
+
+config: BOWNSER_OUTBOX_PATH default <LOG_DIR>/outbox-journal.ndjson
+(box: logs/ beside the ndjson archive, file 0600), "off"
+disables to f21 in-memory behavior. journal open failure logs
+loudly and continues unpersisted — irc is the job. backup =
+copy the file; rollback = delete it (kv items redeliver, ws
+items resend by client_id) or BOWNSER_OUTBOX_PATH=off + restart.
+kv polling/cadence unchanged until f24 web migration.
+
+deploy next step (oz/parent approval, combined f21+f22):
+binary swap + restart bouncer-go (brief irc reconnect; no env
+change needed, journal defaults into logs/), verify wss
+through both caddy hops: unauthed 401, authed hello, live
+event, ws publish -> send_state queued->sent, journal file
+present 0600 with ack record. rollback = previous binary +
+restart; journal file can stay (old binary ignores it).

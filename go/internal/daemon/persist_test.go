@@ -127,15 +127,21 @@ func TestKVItemJournaledAckedAndTombstoneRedelivery(t *testing.T) {
 	outboxAPI.outbox = []apiclient.OutboxItem{item}
 
 	// kv ack fails after wire send + journal ack
+	api.mu.Lock()
 	api.ackOK = false
+	api.mu.Unlock()
 	d.outboxCycle(context.Background(), 0.05, 0.05)
 	waitUntil(t, "sent", func() bool { return len(fake.all()) == 1 })
-	waitUntil(t, "journal acked", func() bool {
-		return d.outboxStore.PendingCount() == 0
+	waitUntil(t, "journal acked + kv ack attempted", func() bool {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		return d.outboxStore.PendingCount() == 0 && len(api.acks) >= 1
 	})
 	// kv redelivers (its ack failed): tombstone dedupes, kv ack
 	// retried, no resend
+	api.mu.Lock()
 	api.ackOK = true
+	api.mu.Unlock()
 	d.outboxCycle(context.Background(), 0.05, 0.05)
 	time.Sleep(50 * time.Millisecond)
 	if len(fake.all()) != 1 {

@@ -260,6 +260,13 @@ feature numbers continue the sequence, order is build order):
   restart, per-conversation ordering, in-flight dedupe. replaces
   the kv outbox + adaptive polling; the 300ms/2.5s cadence hack
   dies here.
+  built dec 14 2026 (deploy held by oz, f21+f22 together):
+  storage decided stdlib append-only journal + snapshot
+  compaction instead of sqlite/kv (modernc dep tree / mattn cgo
+  break the zero-dep static binary; kv is a network dep for a
+  local queue; rationale in internal/outboxstore + go/API.md).
+  kv polling stays until f24 web migration — f22 is the queue
+  under both transports, cadence hack dies at f24.
 - f23 granular read endpoints: conversations, channel list,
   users + modes per channel, history (archive sqlite, paged),
   search, status/health. snapshots-on-request replace
