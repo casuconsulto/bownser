@@ -25,7 +25,7 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger("bouncer.now_playing")
 
-NOW_PLAYING_URL = "https://tunes.casuconsulto.click/api/player/now"
+NOW_PLAYING_URL = "https://api.casuconsulto.click/player/now"
 
 TRUTHY_ARGS = {"true", "1", "yes", "y", "on", "link"}
 
