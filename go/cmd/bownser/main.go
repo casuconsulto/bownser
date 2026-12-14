@@ -88,13 +88,18 @@ func main() {
 	switch args[0] {
 	case "version", "--version", "-version":
 		fmt.Println(versionString())
+	case "api":
+		if err := runAPI(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bownser:", err)
+			os.Exit(1)
+		}
 	case "run":
 		if err := runDaemon(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "bownser:", err)
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "bownser: unknown subcommand %q (want run|version)\n", args[0])
+		fmt.Fprintf(os.Stderr, "bownser: unknown subcommand %q (want run|api|version)\n", args[0])
 		os.Exit(2)
 	}
 }

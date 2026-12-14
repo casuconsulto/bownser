@@ -24,6 +24,7 @@ func (d *Daemon) Start() {
 	if d.drive != nil {
 		d.drive.Start()
 	}
+	d.startAPI(ctx)
 	d.wg.Add(4)
 	go func() { defer d.wg.Done(); d.supervisorLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.flushLoop(ctx) }()

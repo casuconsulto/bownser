@@ -1,0 +1,53 @@
+# f20 api server + auth intake (phase 1.5, oz dec 13-14 2026)
+# decisions: every request authenticated, no unauthenticated surface
+# (health included), rate limiting, conversation ids namespaced
+# irc:<server>:<channel>. token issuance tied to hardchats passcode
+# family (sha256 passcode hash + hmac session, same wire shape as
+# hardchats _lib.js so one secret family serves both).
+
+feature f20 api server + auth
+  case auth issuance
+    given passcode hash configured
+    when POST /auth with correct passcode
+    then 200 with session token + httpOnly cookie, exp in future
+    when POST /auth with wrong passcode
+    then 401, no token, no cookie
+    when no passcode hash/secret configured
+    then auth fails closed (401/503), never issues
+
+  case every endpoint authed
+    given no token / wrong token / expired token
+    when GET /health, /status, /conversations
+    then 401 each, minimal error body, no state leaked
+    given valid bearer session token or bouncer_session cookie
+    then 200 each
+    given valid machine token (BOWNSER_API_TOKEN)
+    then 200; wrong machine token 401 (constant-time compare)
+
+  case hardchats session compatibility
+    given token minted with hardchats shape {v:1,exp} hmac-sha256
+    then verifies; tampered payload/sig rejected
+
+  case rate limiting
+    given repeated bogus auth attempts from one ip
+    then 429 after limit, retry-after present
+    given general request flood
+    then 429; limiter never blocks daemon/irc paths (separate)
+    given x-forwarded-for without trust-proxy config
+    then ignored for limiting identity (spoof-proof default)
+
+  case namespaced conversations
+    given channel state #tcpdirect + dm nick on server irc.example
+    when GET /conversations authed
+    then ids irc:irc.example:#tcpdirect and irc:irc.example:<nick>,
+         protocol/server/channel fields, user counts, sorted
+
+  case status shape
+    when GET /status authed
+    then ok, nick, server, connected, conversation count, version
+
+  case listener gating
+    given BOWNSER_API_LISTEN unset
+    then daemon starts no api listener (prod behavior unchanged)
+    given listen addr set but no auth secret configured
+    then api refuses to start / fails closed, daemon continues

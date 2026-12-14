@@ -47,6 +47,15 @@ type Config struct {
 	ArtModelShadowLogPath  string
 	ArtModelShadowMaxBytes int
 
+	// f20 api server (phase 1.5): listener default off (empty =
+	// no listener, prod behavior unchanged). auth reuses the
+	// hardchats passcode family; machine token is separate.
+	APIListenAddr    string // BOWNSER_API_LISTEN, e.g. 127.0.0.1:8015
+	APIPasscodeHash  string // BOUNCER_UI_PASSCODE_HASH
+	APISessionSecret string // BOUNCER_UI_SECRET
+	APIMachineToken  string // BOWNSER_API_TOKEN
+	APITrustProxy    bool   // BOWNSER_API_TRUST_PROXY
+
 	ArchiveToDrive          bool
 	ArchiveFlushIntervalSec int
 	LogDir                  string
@@ -198,6 +207,12 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		ArtModelShadowEnabled:  ParseBool(get("ART_MODEL_SHADOW_ENABLED"), true),
 		ArtModelShadowLogPath:  getOr("ART_MODEL_SHADOW_LOG_PATH", "logs/art-model-shadow.ndjson"),
 		ArtModelShadowMaxBytes: ParseInt(get("ART_MODEL_SHADOW_MAX_BYTES"), 10*1024*1024),
+
+		APIListenAddr:    getOr("BOWNSER_API_LISTEN", ""),
+		APIPasscodeHash:  getOr("BOUNCER_UI_PASSCODE_HASH", ""),
+		APISessionSecret: getOr("BOUNCER_UI_SECRET", ""),
+		APIMachineToken:  getOr("BOWNSER_API_TOKEN", ""),
+		APITrustProxy:    ParseBool(get("BOWNSER_API_TRUST_PROXY"), false),
 
 		ArchiveToDrive:          ParseBool(get("ARCHIVE_TO_DRIVE"), false),
 		ArchiveFlushIntervalSec: ParseInt(get("ARCHIVE_FLUSH_INTERVAL_SEC"), 3600),
