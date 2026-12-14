@@ -14,7 +14,7 @@ import (
 // in the outbox loop, never sent as chat; silence when nothing is
 // playing or the endpoint can't be reached.
 
-const nowPlayingURL = "https://tunes.casuconsulto.click/api/player/now"
+const nowPlayingURL = "https://api.casuconsulto.click/player/now"
 const tunesBase = "https://tunes.casuconsulto.click"
 
 var npRe = regexp.MustCompile(`(?i)^/np(?:\s+(.+))?$`)
