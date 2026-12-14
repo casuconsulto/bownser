@@ -1,8 +1,16 @@
 # bownser api (f20) — routing decision + deploy shape
 
-status: server + auth built (f20), listener default off, prod
-daemon untouched. public routing NOT yet made — it is a
-prod-affecting infra change needing oz approval (below).
+status: DEPLOYED dec 14 2026 ~02:30 cst, oz approved all three
+legs. https://api.casuconsulto.click/bownser/* live: unauthed
+401, authed status/conversations/health 200, namespaced ids
+(irc:ircd.chat:#tcpdirect), other api routes unaffected
+(/player/health 200, /budget 401 as before). chain as built:
+ec2 caddy handle /bownser* (prefix kept) -> cloudzy caddy
+handle_path /bownser* (prefix stripped) -> daemon 127.0.0.1:8015.
+box .env carries BOUNCER_UI_PASSCODE_HASH/BOUNCER_UI_SECRET
+(copied blind from hardchats vercel env), BOWNSER_API_LISTEN,
+BOWNSER_API_TRUST_PROXY. caddy backups on both boxes
+(Caddyfile.bak-*-bownser-api).
 
 ## decision (tacitus, dec 14 2026)
 
@@ -29,7 +37,7 @@ prod-affecting infra change needing oz approval (below).
   endpoint authed incl /health. signed requests rejected for
   browser clients (secret in client code = bearer with steps).
 
-## exact changes needing oz approval (not made)
+## deploy legs (done dec 14 2026, oz approved)
 
 1. box .env additions (values oz/tacitus from hardchats secret
    store): BOUNCER_UI_PASSCODE_HASH, BOUNCER_UI_SECRET (if set
