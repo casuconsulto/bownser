@@ -1,0 +1,68 @@
+# f21 bidirectional pubsub intake (phase 1.5, oz dec 13-14 2026)
+# transport: websocket (spec lean). dep decision at build:
+# minimal RFC6455 server in stdlib vs vendored websocket lib —
+# smallest trustworthy surface wins, labeled in code.
+# auth: same session/bearer as f20, checked before upgrade
+# completes; no unauthenticated surface. conversation ids
+# namespaced irc:<server>:<channel>. slow consumers dropped to
+# resync, never backpressuring irc. f22 persistent queue next;
+# client messages route through existing send queue semantics.
+
+feature f21 pubsub
+  case authenticated subscribe
+    given no token / wrong token
+    when GET /ws upgrade
+    then 401, no upgrade, no state leaked
+    given valid session cookie or bearer / machine token
+    then upgrade succeeds, hello carries seq + status +
+         conversations snapshot
+    given cross-origin Origin header (not casuconsulto.click)
+    then refused before upgrade (cookie ws is not a public api)
+
+  case daemon publishes
+    given subscribed client
+    when conversation event / users change / status change
+    then envelopes {type, seq, conversation, ...} in seq order,
+         seq monotonic per daemon run
+    given subscribe filter for one conversation
+    then other conversations' events not delivered,
+         status still delivered
+
+  case client publishes message
+    given {type:message, client_id, conversation, text}
+    then routed to send queue (pacing/sanitization/echo as f7),
+         ack envelope queued, send_state sent after wire send,
+         echo event published like inbound
+    given /np or /ai text
+    then consumed as command exactly as outbox path, never chat
+    given unknown conversation / wrong server namespace
+    then error envelope, nothing sent
+
+  case client publishes control
+    given {type:control, action:join|part|topic|mode|raw}
+    then corresponding irc line via send queue, ack envelope
+    given {type:mark_read, conversation, event_id}
+    then stored in-memory, broadcast to other clients
+         (multi-client sync shape; persistence is f22+)
+
+  case reconnect/resume
+    given client reconnects with last_seq inside replay buffer
+    then missed envelopes replayed in order, then live
+    given last_seq older than buffer / ahead of server
+    then resync envelope + fresh hello snapshot, then live
+
+  case slow consumer
+    given client not reading while events publish past its buffer
+    then connection dropped (close, resync on reconnect),
+         publisher never blocks, other clients unaffected
+
+  case per-connection rate limit
+    given client flooding publish messages
+    then excess refused with error envelopes / close,
+         irc send queue never flooded past pacing
+
+  case framing robustness
+    given unmasked client frame / oversized message / bad json
+    then connection closed or error envelope, server survives
+    given ping frame
+    then pong; fragmented text message reassembled
