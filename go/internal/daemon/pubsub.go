@@ -8,16 +8,15 @@ import (
 
 	"github.com/ozmos343/bownser/go/internal/apiserver"
 	"github.com/ozmos343/bownser/go/internal/irc"
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/ozmos343/bownser/go/internal/outboxstore"
 )
 
 // f21 daemon wiring: pubsub publish points + client command
 // routing. client messages go through submitOutbound, the exact
 // path outbox items take (slash commands consumed, pacing,
 // sanitization, echo) — one outbound semantics, two transports.
-// f22 replaces the kv outbox under this; ws ids ("ws:<client_id>")
-// ack as send_state envelopes instead of kv acks, which is the
-// shape f22's persistent queue publishes too.
+// f22 journals them first (persist.go); ws ids ("ws:<client_id>")
+// ack as send_state envelopes instead of kv acks.
 
 var wsSeq atomic.Uint64
 
@@ -82,6 +81,14 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 	mid := "ws:" + clientID
 	d.touchActivity()
 
+	// f22: journal (fsync) before dispatch; submitPersisted
+	// publishes send_state queued, dedupes by client_id, and
+	// refuses honestly when the queue is full — the ack
+	// envelope apiserver sends after this returns now means
+	// persisted, not just accepted.
+	item := outboxstore.Item{
+		ID: mid, Source: "ws", ClientID: clientID, Channel: channel,
+	}
 	switch cmd.Type {
 	case "message":
 		kind := cmd.Kind
@@ -91,34 +98,24 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 		if kind != "privmsg" && kind != "action" && kind != "message" {
 			return fmt.Errorf("bad message kind %q", kind)
 		}
-		d.markInFlight(mid)
-		if msg := d.submitOutbound(mid, channel, cmd.Text, kind, nil, nil); msg != nil {
-			d.sendQueue.Enqueue(*msg)
-		}
-		d.apiServer.PublishSendState(clientID, "queued")
-		return nil
+		item.Text, item.Kind = cmd.Text, kind
 	case "control":
-		var msg sendqueue.Message
 		switch cmd.Action {
 		case "join":
-			msg = sendqueue.Message{ID: mid, Channel: channel, Kind: "join"}
+			item.Kind = "join"
 		case "part":
-			msg = sendqueue.Message{ID: mid, Channel: channel, Kind: "part", Text: cmd.Text}
+			item.Kind, item.Text = "part", cmd.Text
 		case "topic":
-			msg = sendqueue.Message{ID: mid, Channel: channel, Kind: "raw",
-				Text: "TOPIC " + channel + " :" + cmd.Text}
+			item.Kind, item.Text = "raw", "TOPIC "+channel+" :"+cmd.Text
 		case "mode":
-			msg = sendqueue.Message{ID: mid, Channel: channel, Kind: "raw",
-				Text: "MODE " + channel + " " + cmd.Text}
+			item.Kind, item.Text = "raw", "MODE "+channel+" "+cmd.Text
 		case "raw":
-			msg = sendqueue.Message{ID: mid, Channel: channel, Kind: "raw", Text: cmd.Text}
+			item.Kind, item.Text = "raw", cmd.Text
 		default:
 			return fmt.Errorf("unknown control action %q", cmd.Action)
 		}
-		d.markInFlight(mid)
-		d.sendQueue.Enqueue(msg)
-		d.apiServer.PublishSendState(clientID, "queued")
-		return nil
+	default:
+		return fmt.Errorf("unknown command type %q", cmd.Type)
 	}
-	return fmt.Errorf("unknown command type %q", cmd.Type)
+	return d.submitPersisted(item)
 }

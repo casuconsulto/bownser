@@ -19,6 +19,7 @@ import (
 	"github.com/ozmos343/bownser/go/internal/channelstate"
 	"github.com/ozmos343/bownser/go/internal/config"
 	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/ozmos343/bownser/go/internal/outboxstore"
 	"github.com/ozmos343/bownser/go/internal/sendqueue"
 )
 
@@ -66,12 +67,15 @@ type Daemon struct {
 	opts   Options
 
 	apiServer *apiserver.Server
-	client    *irc.Client
-	state     *channelstate.State
-	burst     *burst.Manager
-	sendQueue *sendqueue.Queue
-	ndjson    *archive.NdjsonLogger
-	drive     *archive.DriveArchiver
+	// f22 persistent outbox journal; nil = disabled/unavailable
+	// (f21 in-memory behavior, logged at startup)
+	outboxStore *outboxstore.Store
+	client      *irc.Client
+	state       *channelstate.State
+	burst       *burst.Manager
+	sendQueue   *sendqueue.Queue
+	ndjson      *archive.NdjsonLogger
+	drive       *archive.DriveArchiver
 
 	// ingest buffer: bounded, drop-oldest, as python's deque
 	bufferMu  sync.Mutex
@@ -157,17 +161,20 @@ func New(opts Options) *Daemon {
 	d.burst = d.newBurst()
 	d.initSendQueue()
 	d.initArchive()
+	d.openOutboxStore()
 	// f20/f21 api server exists from construction so publish
 	// points never nil-check transport state; listener itself
 	// starts only when configured (startAPI).
 	d.apiServer = apiserver.New(apiserver.Options{
-		PasscodeHash: cfg.APIPasscodeHash,
-		Secret:       cfg.APISessionSecret,
-		MachineToken: cfg.APIMachineToken,
-		TrustProxy:   cfg.APITrustProxy,
-		State:        d,
-		OnCommand:    d.handlePubsubCommand,
-		Logf:         logf,
+		PasscodeHash:    cfg.APIPasscodeHash,
+		Secret:          cfg.APISessionSecret,
+		MachineToken:    cfg.APIMachineToken,
+		TrustProxy:      cfg.APITrustProxy,
+		State:           d,
+		OnCommand:       d.handlePubsubCommand,
+		InitialMarkRead: d.initialMarkRead(),
+		OnMarkRead:      d.handleMarkRead,
+		Logf:            logf,
 	})
 	return d
 }

@@ -93,6 +93,7 @@ func TestDefaults(t *testing.T) {
 		ArtModelShadowEnabled:   true,
 		ArtModelShadowLogPath:   "logs/art-model-shadow.ndjson",
 		ArtModelShadowMaxBytes:  10 * 1024 * 1024,
+		OutboxMaxPending:        5000, // f22
 		ArchiveFlushIntervalSec: 3600, LogDir: "logs",
 	}
 	if !reflect.DeepEqual(cfg, want) {

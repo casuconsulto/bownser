@@ -56,6 +56,12 @@ type Config struct {
 	APIMachineToken  string // BOWNSER_API_TOKEN
 	APITrustProxy    bool   // BOWNSER_API_TRUST_PROXY
 
+	// f22 persistent outbox journal. empty path = default
+	// <LogDir>/outbox-journal.ndjson; "off" disables (f21
+	// in-memory behavior, labeled in daemon log).
+	OutboxJournalPath string // BOWNSER_OUTBOX_PATH
+	OutboxMaxPending  int    // BOWNSER_OUTBOX_MAX, default 5000
+
 	ArchiveToDrive          bool
 	ArchiveFlushIntervalSec int
 	LogDir                  string
@@ -213,6 +219,9 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		APISessionSecret: getOr("BOUNCER_UI_SECRET", ""),
 		APIMachineToken:  getOr("BOWNSER_API_TOKEN", ""),
 		APITrustProxy:    ParseBool(get("BOWNSER_API_TRUST_PROXY"), false),
+
+		OutboxJournalPath: getOr("BOWNSER_OUTBOX_PATH", ""),
+		OutboxMaxPending:  ParseInt(get("BOWNSER_OUTBOX_MAX"), 5000),
 
 		ArchiveToDrive:          ParseBool(get("ARCHIVE_TO_DRIVE"), false),
 		ArchiveFlushIntervalSec: ParseInt(get("ARCHIVE_FLUSH_INTERVAL_SEC"), 3600),

@@ -84,9 +84,13 @@ func FormatIRCCommand(kind, channel, text string) []string {
 }
 
 type Options struct {
-	Send   func(line string) error
-	Delay  time.Duration // pacing between lines; floor 1ms
-	OnAck  func(ids []string)
+	Send  func(line string) error
+	Delay time.Duration // pacing between lines; floor 1ms
+	OnAck func(ids []string)
+	// OnFail (f22): a line failed on the wire; message unacked.
+	// daemon clears dispatched state so the persistent queue
+	// redispatches when connected. nil = f7 behavior.
+	OnFail func(msg Message)
 	OnEcho func(msg Message, line string)
 	Logf   func(format string, args ...any)
 }
@@ -242,6 +246,9 @@ func (q *Queue) process(item queued, lastSend *time.Time) (completed bool) {
 	if sentOK && item.msg.ID != "" && q.opts.OnAck != nil {
 		q.safeAck(item.msg.ID)
 	}
+	if !sentOK && item.msg.ID != "" && q.opts.OnFail != nil {
+		q.safeFail(item.msg)
+	}
 	return true
 }
 
@@ -252,6 +259,15 @@ func (q *Queue) safeEcho(msg Message, line string) {
 		}
 	}()
 	q.opts.OnEcho(msg, line)
+}
+
+func (q *Queue) safeFail(msg Message) {
+	defer func() {
+		if r := recover(); r != nil {
+			q.logf("Fail handler error: %v", r)
+		}
+	}()
+	q.opts.OnFail(msg)
 }
 
 func (q *Queue) safeAck(id string) {

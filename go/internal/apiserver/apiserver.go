@@ -89,6 +89,12 @@ type Options struct {
 	// message/control (daemon routes via send queue). nil =
 	// subscribe-only, publishes get an error envelope.
 	OnCommand func(Command) error
+	// f22 mark-read persistence: InitialMarkRead seeds hello
+	// markers from the journal; OnMarkRead journals before
+	// broadcast (error = refuse, no broadcast). nil OnMarkRead
+	// = f21 in-memory only.
+	InitialMarkRead map[string]string
+	OnMarkRead      func(conversation, eventID string) error
 	// ReplaySize bounds the resume ring (zero = 1000).
 	ReplaySize int
 	// ConnBuffer bounds per-connection outbound queue; full =

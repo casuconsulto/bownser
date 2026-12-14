@@ -25,11 +25,15 @@ func (d *Daemon) Start() {
 		d.drive.Start()
 	}
 	d.startAPI(ctx)
-	d.wg.Add(4)
+	// f22: replay journaled outbound items; wire failures stay
+	// pending and retryLoop redispatches once irc is connected
+	d.replayPending()
+	d.wg.Add(5)
 	go func() { defer d.wg.Done(); d.supervisorLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.flushLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.outboxLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.heartbeatLoop(ctx) }()
+	go func() { defer d.wg.Done(); d.retryLoop(ctx) }()
 	d.logf("All daemon tasks started. Running.")
 }
 
@@ -72,6 +76,10 @@ func (d *Daemon) Stop() {
 
 	if d.drive != nil {
 		d.drive.Stop()
+	}
+	if d.outboxStore != nil {
+		// unsent items stay journaled; replay next start
+		d.outboxStore.Close()
 	}
 	d.client.Disconnect()
 	d.logf("IRC Bouncer Daemon stopped cleanly.")

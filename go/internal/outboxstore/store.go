@@ -356,6 +356,17 @@ func (s *Store) Pending() []Item {
 	return out
 }
 
+// Get returns the stored copy of a pending item.
+func (s *Store) Get(id string) (Item, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, ok := s.pending[id]
+	if !ok {
+		return Item{}, false
+	}
+	return *it, true
+}
+
 func (s *Store) PendingCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

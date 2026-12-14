@@ -9,6 +9,7 @@ import (
 
 	"github.com/ozmos343/bownser/go/internal/aicommand"
 	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/ozmos343/bownser/go/internal/outboxstore"
 	"github.com/ozmos343/bownser/go/internal/sendqueue"
 )
 
@@ -37,6 +38,7 @@ func (d *Daemon) initSendQueue() {
 		Send:   d.client.SendRaw,
 		Delay:  time.Duration(d.cfg.IRCSendDelayMS) * time.Millisecond,
 		OnAck:  d.handleAck,
+		OnFail: d.handleSendFail,
 		OnEcho: d.handleOutboundEcho,
 		Logf:   d.logf,
 	})
@@ -45,10 +47,14 @@ func (d *Daemon) initSendQueue() {
 // handleAck is _handle_ack: ack to the api, clear in-flight either
 // way (a failed ack must not wedge the message forever). ws ids
 // (f21 pubsub publishes) ack as send_state envelopes, never kv.
+// f22: journal ack fsyncs first, transport ack after — crash
+// between them redelivers from kv / client resends by client_id
+// and the tombstone dedupes without resending.
 func (d *Daemon) handleAck(ids []string) {
 	if len(ids) == 0 {
 		return
 	}
+	d.journalAck(ids)
 	var kvIDs []string
 	for _, id := range ids {
 		if strings.HasPrefix(id, "ws:") {
@@ -181,23 +187,26 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 	d.touchActivity()
 	idleInterval = fastInterval
 
-	var newMsgs []sendqueue.Message
+	enqueued := 0
 	for _, item := range items {
-		mid := item.ID
-		d.inFlightMu.Lock()
-		if mid == "" || d.inFlight[mid] {
-			d.inFlightMu.Unlock()
+		if item.ID == "" {
 			continue
 		}
-		d.inFlightMu.Unlock()
-		d.markInFlight(mid)
-		if msg := d.submitOutbound(mid, item.Channel, item.Text, item.Kind, item.TS, item.Raw); msg != nil {
-			newMsgs = append(newMsgs, *msg)
+		// f22: journal before dispatch; refusal (full/journal
+		// error) leaves the item in kv for the next poll.
+		// already-dispatched dedupes inside dispatch.
+		err := d.submitPersisted(outboxstore.Item{
+			ID: item.ID, Source: "kv", Channel: item.Channel,
+			Text: item.Text, Kind: item.Kind, TS: item.TS, Raw: item.Raw,
+		})
+		if err != nil {
+			d.logf("outbox: item %s not accepted (%v); left in kv", item.ID, err)
+			continue
 		}
+		enqueued++
 	}
-	if len(newMsgs) > 0 {
-		d.logf("Enqueued %d messages from outbox", len(newMsgs))
-		d.sendQueue.EnqueueMany(newMsgs)
+	if enqueued > 0 {
+		d.logf("Enqueued %d messages from outbox", enqueued)
 	}
 	return idleInterval
 }
@@ -233,11 +242,9 @@ func (d *Daemon) submitOutbound(mid, channel, text, kind string, ts *float64, ra
 			if !d.spawnAI(func(ctx context.Context) {
 				d.handleAICommand(mid, channel, text)
 			}) {
-				// shutting down: leave unacked so the item
-				// redelivers next start (kv) / client resends (ws)
-				d.inFlightMu.Lock()
-				delete(d.inFlight, mid)
-				d.inFlightMu.Unlock()
+				// shutting down: leave unacked; f22 journal
+				// replays it next start (kv redelivery too)
+				d.clearInFlight(mid)
 			}
 			return nil
 		}

@@ -104,8 +104,12 @@ func (s *Server) hubLocked() *hub {
 		if cap <= 0 {
 			cap = 1000
 		}
+		mr := make(map[string]string, len(s.opts.InitialMarkRead))
+		for k, v := range s.opts.InitialMarkRead {
+			mr[k] = v
+		}
 		s.hub = &hub{ringCap: cap, conns: map[*wsClientConn]bool{},
-			markRead: map[string]string{}}
+			markRead: mr}
 	}
 	return s.hub
 }
@@ -370,12 +374,21 @@ func (s *Server) wsReader(c *wsClientConn) {
 				s.sendEnv(c, envelope{Type: "error", Error: "mark_read needs conversation + event_id"})
 				continue
 			}
+			// f22: journal before broadcast; a persist failure
+			// refuses rather than syncing a marker that would
+			// vanish on restart.
+			if s.opts.OnMarkRead != nil {
+				if err := s.opts.OnMarkRead(msg.Conversation, msg.EventID); err != nil {
+					s.sendEnv(c, envelope{Type: "error",
+						Error: "mark_read not persisted: " + err.Error()})
+					continue
+				}
+			}
 			s.mu.Lock()
 			s.hubLocked().markRead[msg.Conversation] = msg.EventID
 			s.mu.Unlock()
 			// broadcast to all incl sender: other devices sync,
-			// sender treats as confirmation. in-memory only;
-			// persistence rides f22.
+			// sender treats as confirmation.
 			s.publish(envelope{Type: "mark_read",
 				Conversation: msg.Conversation, EventID: msg.EventID})
 		case "message", "control":
