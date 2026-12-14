@@ -85,6 +85,17 @@ type Options struct {
 	// (auth 10, general 240).
 	AuthLimitPerMinute    int
 	GeneralLimitPerMinute int
+	// f21 pubsub: OnCommand receives client-published
+	// message/control (daemon routes via send queue). nil =
+	// subscribe-only, publishes get an error envelope.
+	OnCommand func(Command) error
+	// ReplaySize bounds the resume ring (zero = 1000).
+	ReplaySize int
+	// ConnBuffer bounds per-connection outbound queue; full =
+	// slow consumer dropped to resync (zero = 128).
+	ConnBuffer int
+	// PublishLimitPerMinute per ws connection (zero = 120).
+	PublishLimitPerMinute int
 	Logf                  func(format string, args ...any)
 	Now                   func() time.Time // tests
 }
@@ -94,6 +105,8 @@ type Server struct {
 	secret  string
 	limiter *limiter
 	http    *http.Server
+	mu      sync.Mutex // hub (pubsub.go)
+	hub     *hub
 }
 
 func New(opts Options) *Server {
@@ -129,6 +142,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", s.authed(s.handleHealth))
 	mux.HandleFunc("GET /status", s.authed(s.handleStatus))
 	mux.HandleFunc("GET /conversations", s.authed(s.handleConversations))
+	mux.HandleFunc("GET /ws", s.authed(s.handleWS))
 	// everything else: auth first, then 404 (no route oracle).
 	mux.HandleFunc("/", s.authed(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"ok": false, "error": "not found"})
@@ -156,6 +170,7 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 		}
 		return err
 	case <-ctx.Done():
+		s.closeAllConns()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = s.http.Shutdown(shutCtx)
