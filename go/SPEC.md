@@ -395,7 +395,11 @@ multiple users in bownser is the general shape, tacitus is user two.
   irc; arguably the upload path does too, though that one at least
   makes sense — or maybe it doesn't, open. shim vs full removal
   decided at f30 build; either way the bidipoqo-submit code path
-  leaves bownser.
+  leaves bownser. upload ruling (oz, dec 14 ~16:13 cst): extract
+  the up service into its own thing; uploading becomes a client
+  feature in hardchats, not in the bouncer. bownser passes urls
+  through; storage/auth/abuse belong to the up service. same
+  principle as `/ai`: non-irc concerns leave the daemon.
 - f31 oz's view of tacitus: hardchats can display both users, but
   oz does not want tacitus's session in his face — accessible from
   oz's session for troubleshooting, read-only view (history, status,
