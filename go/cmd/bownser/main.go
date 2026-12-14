@@ -21,6 +21,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"github.com/ozmos343/bownser/go/internal/config"
 	"github.com/ozmos343/bownser/go/internal/daemon"
@@ -35,7 +36,10 @@ var prodAPIHosts = map[string]bool{
 }
 
 // checkRunGuard: see package comment. interactive = stdin is a
-// character device (terminal); systemd services have no tty.
+// real terminal (tcgets ioctl succeeds); systemd services get
+// /dev/null, which is a character device but not a tty — the
+// first cutover attempt (dec 13) restart-looped on exactly that
+// distinction, so do not "simplify" this back to ModeCharDevice.
 func checkRunGuard(allowProd, interactive bool, apiBase string) error {
 	if allowProd || !interactive {
 		return nil
@@ -48,9 +52,16 @@ func checkRunGuard(allowProd, interactive bool, apiBase string) error {
 	return nil
 }
 
-func stdinIsTerminal() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+func stdinIsTerminal() bool { return isTerminal(os.Stdin) }
+
+// isTerminal: tcgets ioctl (linux). /dev/null, pipes, and files
+// fail it; a real tty succeeds.
+func isTerminal(f *os.File) bool {
+	var termios [64]byte
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(),
+		uintptr(0x5401), // TCGETS
+		uintptr(unsafe.Pointer(&termios[0])))
+	return errno == 0
 }
 
 // versionString: -ldflags stamp wins; else vcs revision from
