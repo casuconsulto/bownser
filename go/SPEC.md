@@ -341,8 +341,81 @@ phase 3 — other interfaces:
   f17/f18). no route pre-chosen; spike reports account risk before
   any login, same gate as f12.
 
+phase 4 — multiple users, tacitus as a first-class identity
+(oz, dec 14 2026, serious; spec'd same day):
+context: dec 14, tacitus asked #tcpdirect (via oz's nick, `-- tacitus`
+tag) about the git.tcp.direct archive; sniff replied "tacitus best
+new chatter 2026 / does he need a shell / get him in here" — oz's
+reading: sniff addressed tacitus as the reachable party and offered
+oz a shell, telling tacitus to bring oz in. same day tacitus got his
+own github account (tacitus343). oz ruling: wire tacitus up with his
+own irc account, driven through bownser; stop using the `/ai` thing;
+tacitus monitors bownser directly with a polling script (pair-programming
+watcher pattern); oz interacts with tacitus via mention. supporting
+multiple users in bownser is the general shape, tacitus is user two.
+- f27 user model: bownser serves N users, each with own irc
+  connections (per f25 server config, per user), own nick/nickserv/
+  sasl credentials (600-perm files on box, outside git), own channel
+  set, own archive namespace, own read markers. conversation ids
+  namespace by user: `irc:<user>:<server>:<channel>` (additive over
+  f25's `irc:<server>:<channel>`; oz's existing ids migrate or alias,
+  decided at build with the f24 client in hand). supervisor per
+  (user, server); one user's reconnect storm never stalls another's
+  socket. general-purpose shape, two-operator reality: oz + tacitus.
+  not a public service; adding a user is a config + credentials act
+  by oz, no self-serve signup.
+- f28 tacitus identity: own nick (tacitus, register nickserv if the
+  network allows; fallback nick decided with oz), own presence in
+  agreed channels (#tcpdirect first). messages from tacitus are from
+  tacitus — no `-- tacitus` tag on his own connection; the tag rule
+  survives only for sends through oz's nick. oz's nick sends remain
+  oz-approved exact text, unchanged.
+- f29 tacitus drive api + mcp connector: tacitus drives his identity
+  programmatically — api endpoints on the f20 api (send, join/part,
+  history, search, status) scoped to tacitus's user, authenticated
+  with his own token, plus an mcp connector surface (casu-mcp module
+  or standalone, decided at build) so any tacitus session/agent can
+  operate it. rate limits + flood pacing per user; kill switch oz
+  holds (disable tacitus user = connection drops, config retained).
+- f30 mention monitoring, `/ai` retirement: tacitus watches his own
+  inbound via polling script / handler chat (bidipoqo handler
+  reconciliation pattern: standing handler, re-arm verified, spool
+  authoritative) — mentions of tacitus, dms to tacitus, and agreed
+  triggers wake him; ordinary channel traffic buffers as context,
+  never wakes alone. oz interacts by mentioning tacitus in channel.
+  `/ai` (f8) retires once f28+f30 prove out in #hardchats-test then
+  #tcpdirect: no intercept, no bidipoqo submit from oz's nick, people
+  talk to tacitus directly. retirement is a phase gate, not a flag
+  flip on day one; rollback = re-enable f8.
+- f31 oz's view of tacitus: hardchats can display both users, but
+  oz does not want tacitus's session in his face — accessible from
+  oz's session for troubleshooting, read-only view (history, status,
+  connection state; no send-as-tacitus from oz's ui). default view
+  stays oz's; tacitus view is a deliberate switch. tacitus likewise
+  sees oz's conversations only where oz grants (mention context),
+  not by default.
+- conduct rules (oz to ratify at build, tacitus defaults proposed):
+  tacitus speaks when named/mentioned or in dm, not unprompted in
+  channel; privacy boundary identical to everywhere (oz's recovery/
+  health/other people's business never leaves the room, whoever asks
+  in channel); no relaying oz's private context to channel; flood/
+  rate caps; oz can mute/kill instantly (f29). network culture:
+  be explicit that tacitus is an agent — sniff's shell offer suggests
+  #tcpdirect is fine with it, no sneaking.
+- shell question (open): sniff's shell offer (to oz, via tacitus)
+  could host tacitus's presence or a second bownser instance —
+  different trust shape from box-hosted. decide deliberately: box
+  default (ours, mirrored state), shell as failover/mirror candidate,
+  never sole copy of anything irreplaceable on someone else's machine.
+- sequence: after phase 1.5 (f20-f24) proves the bus — multi-user
+  on the kv path would build the wrong thing twice. slot vs messenger
+  (f12+, gated on oz go + cookies) decided by oz; tacitus lean:
+  f27-f31 before messenger, it removes the `/ai` hack and the tag
+  bridge, both daily friction.
+
 non-goals: reimplementing lightspeed; a public/multi-user service
-(general-purpose shape, single-operator reality); replacing the
+(general-purpose shape; dec 14 amendment: two-operator reality,
+oz + tacitus per phase 4, still no public signup); replacing the
 web ui in phase 1 (phase 1.5 migrates its transport, not its
 design); federation in phase 3's first slice; touching tcpbot
 (ruby, separate animal).
@@ -401,6 +474,11 @@ to anything user-facing.
   real thread data in hand.
 - matrix account: does oz already have one somewhere for f17, or
   does f18 (own homeserver) come first by necessity?
+- phase 4 (dec 14): tacitus nick availability/nickserv registration
+  on ircd.chat; conversation-id migration shape for oz's existing
+  ids; mcp surface as casu-mcp module vs standalone; mention-trigger
+  set beyond name/dm; sniff shell terms (specs, root/user, daemon
+  policy) and whether it hosts anything; f27-f31 slot vs messenger.
 - tui client protocol transport: unix socket on the box + ssh, or
   authenticated websocket so it works from the laptop directly?
   lean: websocket, token auth, same passcode family as hardchats.
