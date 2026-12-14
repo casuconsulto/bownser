@@ -48,10 +48,28 @@ feature f7 outbox and send queue
   expect split/sanitized lines, never protocol injection
 
 feature f8 ai command
-  pending: exact contract pinned at box inventory (step 0)
-  given /ai in a channel
-  expect bidipoqo submit with origin hardchats and chaining
-  expect the reply posted back, failures surfaced in-channel
+  given /ai <prompt> as privmsg/message kind in a channel
+  expect consumed in outbox loop, never sent to irc as chat
+    (raw/action kinds and /aix are not commands)
+  expect submit POST {bidipoqo}/submit-machine, machine bearer,
+    plain-request payload, origin hardchats, chain turn_cap 3;
+    retry once on network error only, never on http error
+  expect outbox item acked right after submit, polling separate
+  expect poll GET {bidipoqo}/status?id=<job> every 1s while
+    chain_state working/waiting-on-needs (needs never terminal),
+    error backoff 2s/4s capped 30s, 3 consecutive errors or
+    3900s wait settle as in-channel failure
+  expect settled: "ai task: <prompt>" untagged, 2s gap, answer
+    split to <=450-char lines each ending " -- tacitus" once
+  expect failures (submit, failed chain naming the stall, poll,
+    timeout) posted the same echo/gap/tagged shape
+  given bare /ai or no channel
+  expect consumed silently, still acked, nothing submitted
+  given multiple /ai in flight
+  expect each submits/acks/polls independently, answers land
+    in their own channels
+  given shutdown mid-chain
+  expect poll cancelled, nothing posted, shutdown does not hang
 
 feature f9 archive
   expect daily ndjson logs/irc-YYYY-MM-DD.ndjson, python format

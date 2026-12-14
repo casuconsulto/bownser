@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ozmos343/bownser/go/internal/aicommand"
 	"github.com/ozmos343/bownser/go/internal/apiclient"
 	"github.com/ozmos343/bownser/go/internal/archive"
 	"github.com/ozmos343/bownser/go/internal/burst"
@@ -36,14 +37,21 @@ type Options struct {
 	OutboxAPI API // nil = real client from config
 	Logf      func(format string, args ...any)
 
-	// Intercept is the slash-command hook in the outbox loop (f7
-	// shapes it, f8 /ai slots in). called for privmsg/message kind
-	// items after the built-in /np check; returning true consumes
-	// the item: it is marked in-flight and the hook owns acking it
-	// via the supplied ack func (which also clears in-flight).
-	// nil = no interception; command-shaped text goes to irc as
-	// chat, which is why `run` stays dev-guarded until f8 lands.
+	// Intercept is an extra slash-command hook in the outbox
+	// loop, called for privmsg/message kind items after the
+	// built-in /np check and before the built-in /ai (f8);
+	// returning true consumes the item: it is marked in-flight
+	// and the hook owns acking it via the supplied ack func
+	// (which also clears in-flight). nil = no extra hook; /ai
+	// is handled by the daemon itself.
 	Intercept func(mid, channel, text string, ack func()) bool
+
+	// AI overrides the bidipoqo client for /ai (tests). nil =
+	// real aicommand client from config.
+	AI AIHandler
+	// AIPostGap overrides the echo-to-answer pause (tests).
+	// zero = aiPostGap (2s, python AI_POST_GAP_SEC).
+	AIPostGap time.Duration
 
 	// NowPlayingFetch overrides the /np endpoint fetch (tests).
 	NowPlayingFetch func() (map[string]any, error)
@@ -82,6 +90,15 @@ type Daemon struct {
 	running   bool
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
+
+	// /ai tasks (submit + poll/post, one set per command):
+	// tracked so shutdown cancels them, python's _ai_tasks
+	ai        AIHandler
+	aiCtx     context.Context
+	aiCancel  context.CancelFunc
+	aiMu      sync.Mutex
+	aiStopped bool
+	aiWG      sync.WaitGroup
 }
 
 func New(opts Options) *Daemon {
@@ -129,6 +146,12 @@ func New(opts Options) *Daemon {
 		Logf:     logf,
 	})
 	d.connectedFn = d.client.IsConnected
+	d.ai = opts.AI
+	if d.ai == nil {
+		d.ai = aicommand.New(cfg.BidipoqoAPIBase,
+			cfg.BidipoqoSubmitToken, logf)
+	}
+	d.aiCtx, d.aiCancel = context.WithCancel(context.Background())
 	d.burst = d.newBurst()
 	d.initSendQueue()
 	d.initArchive()

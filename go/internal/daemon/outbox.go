@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/ozmos343/bownser/go/internal/aicommand"
 	"github.com/ozmos343/bownser/go/internal/irc"
 	"github.com/ozmos343/bownser/go/internal/sendqueue"
 )
@@ -191,13 +192,32 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 				go d.handleNPCommand(mid, item.Channel, item.Text)
 				continue
 			}
-			// f8 /ai slots in here: the hook consumes, owns ack.
+			// extra hook (tests/future commands): consumes,
+			// owns ack
 			if d.opts.Intercept != nil {
 				ack := func() { d.handleAck([]string{mid}) }
 				if d.opts.Intercept(mid, item.Channel, item.Text, ack) {
 					d.markInFlight(mid)
 					continue
 				}
+			}
+			// /ai is consumed too: relayed to a tacitus worker
+			// via bidipoqo, never sent to irc as chat (the
+			// worker only answers; the daemon polls the job
+			// and posts "ai task: ..." + the answer itself)
+			if _, isAI := aicommand.Parse(item.Text); isAI {
+				d.markInFlight(mid)
+				mid, channel, text := mid, item.Channel, item.Text
+				if !d.spawnAI(func(ctx context.Context) {
+					d.handleAICommand(mid, channel, text)
+				}) {
+					// shutting down: leave unacked so the
+					// item redelivers next start
+					d.inFlightMu.Lock()
+					delete(d.inFlight, mid)
+					d.inFlightMu.Unlock()
+				}
+				continue
 			}
 		}
 

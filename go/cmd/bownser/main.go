@@ -1,12 +1,13 @@
 // bownser in go: faithful port of the python irc bouncer daemon,
 // then messenger, then other chat interfaces. see go/SPEC.md.
 //
-// step 3 wiring: the full pipeline runs, but `run` is dev-guarded
-// until the step 5 shadow run + cutover. plain `run` refuses;
-// `run --dev` refuses a production api base unless
-// --allow-prod-api is also given. safe default, labeled: nobody
-// accidentally ingests/acks against the live hardchats api, and
-// /ai still falls through as chat until f8 (step 4).
+// the full pipeline runs including /ai (f8, step 4), but `run`
+// is dev-guarded until the step 5 shadow run + cutover. plain
+// `run` refuses; `run --dev` refuses a production api base
+// unless --allow-prod-api is also given. safe default, labeled:
+// nobody accidentally ingests/acks against the live hardchats
+// api or submits real bidipoqo jobs from a stray dev run
+// against prod config.
 package main
 
 import (

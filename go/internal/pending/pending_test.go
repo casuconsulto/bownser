@@ -5,9 +5,6 @@ package pending
 
 import "testing"
 
-func TestF8AICommand(t *testing.T) {
-	t.Skip("pending: f8 /ai bidipoqo contract pinned in INVENTORY.md (spec step 4)")
-}
 func TestF9bArchiveService(t *testing.T) {
 	t.Skip("pending: f9b archive service port, undecided, lean leave python (spec open question)")
 }
