@@ -32,6 +32,27 @@ scripts and prototypes, js for web.
   and content. no port shortcut that changes how the tool worked.
 - discussion first governed getting here; this spec is the formalized
   shape, so building starts from it without a second go.
+- **phase 1.5 (oz, dec 13 ~18:02-18:04 cst): bownser serves its own
+  api on the api host, with bidirectional pubsub.** the kv ingest/
+  outbox detour existed because vercel was the only public surface;
+  that constraint is gone. granular endpoints (user lists, user
+  modes, channel lists), daemon publishes updates to clients,
+  clients publish messages/control events back. sequenced after
+  cutover, before messenger, so messenger lands on the bus instead
+  of building its delivery path twice. not inside phase 1: the
+  port's value is byte-shape parity, and changing the contract
+  mid-port destroys the shadow-run comparison.
+- outbox semantics are load-bearing (oz, dec 13): the persistent
+  queue (survives daemon restart, unsent redelivers, ack after
+  send) carries into phase 1.5 as a designed component, not an
+  accident of kv.
+- auth surface growing is fine (oz, dec 13), and every request/
+  connection is signed or authenticated: nobody pegs the api with
+  bogus requests. no unauthenticated endpoint, including pubsub
+  subscribe.
+- framing (oz, dec 13): this is slowly becoming a general-purpose
+  irc bouncer with stylistic additions oz specifically wanted.
+  general where it's free, bespoke where oz asked.
 
 ## ground truth (verified dec 13 2026)
 
@@ -207,6 +228,36 @@ phase 1 — go bouncer port (faithful):
   ceiling well inside the existing 48/80mb cap), version string,
   deploy = one static binary.
 
+phase 1.5 — bownser api + pubsub (after cutover, before messenger;
+feature numbers continue the sequence, order is build order):
+- f20 api server + auth: bownser serves its own api on the api
+  host (routing shape decided at build: api-host proxy to box
+  service, same boringness bar as the ssr router path). every
+  endpoint and the pubsub connection authenticated/signed; token
+  issuance tied to the hardchats passcode family; rate limiting
+  so bogus traffic is cheap to refuse. no unauthenticated surface.
+- f21 bidirectional pubsub: daemon publishes conversation events,
+  presence/users/modes deltas, status; clients publish messages
+  and control events (join/part/topic/mode/raw, mark-read).
+  reconnect/resume with last-seen event ids; slow consumers
+  dropped to resync, never backpressuring the irc socket.
+  transport (websocket vs sse+post) decided at build; websocket
+  lean, tui (f16) is a subscriber of this same bus.
+- f22 persistent outbox queue: sqlite on the box (or kv if it
+  earns staying), at-least-once, ack after send, survives daemon
+  restart, per-conversation ordering, in-flight dedupe. replaces
+  the kv outbox + adaptive polling; the 300ms/2.5s cadence hack
+  dies here.
+- f23 granular read endpoints: conversations, channel list,
+  users + modes per channel, history (archive sqlite, paged),
+  search, status/health. snapshots-on-request replace
+  users-dirty snapshot shipping through ingest.
+- f24 hardchats web migration: web ui becomes a client of f20-f23
+  (this pulls f19 forward; f19 is superseded). kv demoted to hot
+  cache or retired — a decision with evidence at build time, not
+  a default. vercel ingest/outbox endpoints retired after parity
+  check; rollback = point web ui back at kv path while it exists.
+
 phase 2 — messenger:
 - f12 login spike: cookie session from oz-supplied file, list
   threads, receive live, send one text to a test thread, report
@@ -234,12 +285,14 @@ phase 3 — other interfaces:
 - f18 homeserver experiment (separate spec): tuwunel on the box,
   federation off, registration closed, memory-capped; only after
   f17 proves matrix is wanted daily.
-- f19 web hardchats as a client of the same core api the tui uses,
-  retiring the kv ingest/outbox detour if/when it earns it.
+- f19 superseded by f24 (phase 1.5): web hardchats as a client of
+  the core api happens before messenger, not in phase 3.
 
-non-goals: reimplementing lightspeed; a public/multi-user service;
-replacing the web ui in phase 1 or 2; federation in phase 3's first
-slice; touching tcpbot (ruby, separate animal).
+non-goals: reimplementing lightspeed; a public/multi-user service
+(general-purpose shape, single-operator reality); replacing the
+web ui in phase 1 (phase 1.5 migrates its transport, not its
+design); federation in phase 3's first slice; touching tcpbot
+(ruby, separate animal).
 
 ## build order
 
@@ -261,6 +314,11 @@ slice; touching tcpbot (ruby, separate animal).
    then systemd swap on the box, memory cap carried over, python
    unit retained disabled for rollback. oz's live check: hardchats
    send/receive/users/art exactly as before.
+5.5. **bownser api + pubsub** (f20-f24, phase 1.5). auth first,
+   then bus, then persistent queue, then granular endpoints, then
+   hardchats migration with kv parity check. proof: hardchats
+   send/receive/users/art over the bus, queue survives a daemon
+   restart mid-send, unauthenticated requests refused.
 6. **messenger spike** (f12) — blocker: oz's explicit go + cookies.
    scoped hold: everything else proceeds without it.
 7. **messenger backend** (f13-f15), dev first, daily-driver check
@@ -279,9 +337,12 @@ to anything user-facing.
   go daemon until phase 3? inventory decides; lean: leave it, it's
   17mb and working, port when the client protocol (f16) wants a
   unified store.
-- does the go daemon keep posting ingest to the vercel api, or does
-  phase 2's media/attachment volume force the core api earlier?
-  lean: keep the contract until f16.
+- ~~does the go daemon keep posting ingest to the vercel api~~
+  answered dec 13: contract kept through phase 1 cutover, replaced
+  by phase 1.5 api + pubsub before messenger.
+- phase 1.5 transport: websocket vs sse+post; auth token shape
+  (signed requests vs bearer session); kv retire vs demote.
+  decided at f20 build with the routing shape in hand.
 - messenger thread naming in the web ui: raw `messenger:<id>` with
   a display-name field, or a friendlier slug? decide at f13 with
   real thread data in hand.
@@ -303,3 +364,7 @@ to anything user-facing.
   budgeted as such; pinned versions, bump deliberately, tests first.
 - scope: three phases, one daemon. the sequence is the scope
   control; phase 3 does not start early because it is interesting.
+- phase 1.5 auth surface: the daemon terminates authenticated
+  client connections for the first time. token issuance, resume,
+  and rate limiting are designed in f20, not accreted; a bogus-
+  request flood must be cheap to refuse and must never stall irc.
