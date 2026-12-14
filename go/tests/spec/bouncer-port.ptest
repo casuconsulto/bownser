@@ -84,7 +84,17 @@ feature f10 graceful shutdown
 
 feature f11 operability
   expect idle rss at or below python daemon, inside 48/80mb cap
+    (shadow run measured 12.8mb vs python ~19mb)
   expect version string and journal-readable structured logs
+  expect log shape matches python main.py:
+    "YYYY-MM-DD HH:MM:SS [LEVEL] name: message" to stderr (journal)
+    and logs/bouncer-daemon.log; --verbose/-v enables debug
+  expect pid file parity: irc-bouncer.pid, alive pid -> warn + exit 0,
+    stale/garbage overwritten, removed on shutdown
+  expect plain run is production path (systemd, no tty); interactive
+    terminal + prod api host refuses without --allow-prod-api
+  expect deploy/bouncer-go.service prepared (not installed): user oz,
+    MemoryHigh 48M / MemoryMax 80M / OOMScoreAdjust -500, restart
 
 feature f12 messenger login spike
   pending: blocked on oz explicit go + cookies, scoped hold

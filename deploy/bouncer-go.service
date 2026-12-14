@@ -1,0 +1,32 @@
+# prepared dec 13 2026 for the go cutover (spec step 5) — NOT installed.
+# mirrors the live python unit (/etc/systemd/system/bouncer.service +
+# 50-memory-cap.conf drop-in, verified read-only dec 13): user oz,
+# working dir /srv/projects/bownser, restart always/5s, memory cap
+# 48M high / 80M max, OOMScoreAdjust -500, start limit 5/300s.
+# env: no EnvironmentFile, parity with python unit — the daemon reads
+# /srv/projects/bownser/.env itself (working directory). plain `run`
+# is the production path (f11); systemd has no tty so the interactive
+# prod-api guard does not fire.
+# cutover: install binary at /srv/projects/bownser/bownser, install
+# this unit as bouncer.service (python unit retained disabled for
+# rollback), daemon-reload, restart. oz approval required.
+[Unit]
+Description=IRC bouncer daemon (bownser, go)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=oz
+WorkingDirectory=/srv/projects/bownser
+ExecStart=/srv/projects/bownser/bownser run
+Restart=always
+RestartSec=5
+MemoryHigh=48M
+MemoryMax=80M
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

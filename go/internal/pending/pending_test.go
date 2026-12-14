@@ -8,7 +8,6 @@ import "testing"
 func TestF9bArchiveService(t *testing.T) {
 	t.Skip("pending: f9b archive service port, undecided, lean leave python (spec open question)")
 }
-func TestF11Operability(t *testing.T) { t.Skip("pending: f11 rss/version/logs (spec step 5)") }
 func TestF12MessengerSpike(t *testing.T) {
 	t.Skip("pending: f12 blocked on oz explicit go + cookies, scoped hold")
 }
