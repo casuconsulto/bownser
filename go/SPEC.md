@@ -386,7 +386,16 @@ multiple users in bownser is the general shape, tacitus is user two.
   `/ai` (f8) retires once f28+f30 prove out in #hardchats-test then
   #tcpdirect: no intercept, no bidipoqo submit from oz's nick, people
   talk to tacitus directly. retirement is a phase gate, not a flag
-  flip on day one; rollback = re-enable f8.
+  flip on day one; rollback = re-enable f8. amendment (oz, dec 14
+  ~16:12 cst): `/ai` may stay as a deprecated shim — it pops a
+  deprecation notice and does nothing but send a mention (or privmsg)
+  to tacitus, i.e. it translates into ordinary irc instead of
+  triggering a specialized non-irc code path in bownser. oz's
+  principle: a specialized `/ai` path brings a non-irc concern into
+  irc; arguably the upload path does too, though that one at least
+  makes sense — or maybe it doesn't, open. shim vs full removal
+  decided at f30 build; either way the bidipoqo-submit code path
+  leaves bownser.
 - f31 oz's view of tacitus: hardchats can display both users, but
   oz does not want tacitus's session in his face — accessible from
   oz's session for troubleshooting, read-only view (history, status,
