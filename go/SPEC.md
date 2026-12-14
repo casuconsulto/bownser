@@ -53,6 +53,18 @@ scripts and prototypes, js for web.
 - framing (oz, dec 13): this is slowly becoming a general-purpose
   irc bouncer with stylistic additions oz specifically wanted.
   general where it's free, bespoke where oz asked.
+- multiple irc servers (oz, dec 13 ~18:21 cst): wanted. design
+  consequence taken now, build later: conversation ids in the
+  phase 1.5 api/pubsub are namespaced from day one
+  (`irc:<server>:<channel>`, `messenger:<id>`, `matrix:<id>`,
+  `discord:<id>`) so multi-server and later backends are additive,
+  not a migration.
+- discord backend someday (oz, dec 13 ~18:21 cst): "connect to
+  discord somehow some day lol." someday means someday — after
+  messenger, route decided then (f26).
+- pubsub should make the web ui more sophisticated/capable (oz,
+  dec 13 ~18:18 cst). capability list under f24; transport parity
+  first, capabilities as ranked slices after, hardchats stays lean.
 
 ## ground truth (verified dec 13 2026)
 
@@ -257,6 +269,27 @@ feature numbers continue the sequence, order is build order):
   cache or retired — a decision with evidence at build time, not
   a default. vercel ingest/outbox endpoints retired after parity
   check; rollback = point web ui back at kv path while it exists.
+  transport-only parity first (same ui, bus underneath); then ui
+  capabilities the bus enables, as ranked slices (oz dec 13: the
+  pubsub architecture should let the web ui get more sophisticated;
+  tacitus list, ranking tacitus's, oz re-ranks at build):
+  - send states queued -> sent -> echoed from queue lifecycle
+    events; failed sends retryable, not vanished.
+  - multi-client sync: read markers / open conversation shared
+    across phone + laptop via control events.
+  - live presence deltas: join/part/nick/mode flips in the users
+    panel as they happen, not snapshot swaps.
+  - real scrollback + search from archive sqlite, past the
+    500-message kv window, live tail resuming after.
+  - control surface: join/part/topic/mode/nick from the ui with
+    server confirmation; granular connection state (irc down vs
+    api down vs queue backed up as distinct states).
+  - `/ai` as a job: submitted -> working -> settled states,
+    cancel possible.
+  - unified conversation list across protocols (irc/messenger/
+    matrix/discord same composer, protocol badge).
+  guardrail: hardchats' identity is lean. capabilities earn their
+  place by daily-driver value; no discord-clone accretion.
 
 phase 2 — messenger:
 - f12 login spike: cookie session from oz-supplied file, list
@@ -287,6 +320,19 @@ phase 3 — other interfaces:
   f17 proves matrix is wanted daily.
 - f19 superseded by f24 (phase 1.5): web hardchats as a client of
   the core api happens before messenger, not in phase 3.
+- f25 multiple irc servers: per-server config (host/tls/sasl/
+  nickserv/nick/channels), one supervisor per server, conversations
+  namespaced `irc:<server>:<channel>`, per-server status in api/
+  pubsub, outbox routing by namespace. after phase 1.5 proves the
+  bus; exact slot vs messenger decided then (messenger first is
+  the standing sequence).
+- f26 discord backend (someday): routes to decide at build —
+  official bot api (legit, but bot identity, no user dms, must be
+  invited to servers), user-account client (selfbot: tos violation,
+  ban risk on oz's real account — same risk family as messenger
+  cookies, sharper), or via matrix bridge (mautrix-discord, needs
+  f17/f18). no route pre-chosen; spike reports account risk before
+  any login, same gate as f12.
 
 non-goals: reimplementing lightspeed; a public/multi-user service
 (general-purpose shape, single-operator reality); replacing the
