@@ -1,23 +1,24 @@
 // bownser in go: faithful port of the python irc bouncer daemon,
 // then messenger, then other chat interfaces. see go/SPEC.md.
 //
-// the full pipeline runs including /ai (f8, step 4), but `run`
-// is dev-guarded until the step 5 shadow run + cutover. plain
-// `run` refuses; `run --dev` refuses a production api base
-// unless --allow-prod-api is also given. safe default, labeled:
-// nobody accidentally ingests/acks against the live hardchats
-// api or submits real bidipoqo jobs from a stray dev run
-// against prod config.
+// f11: the dev run guard is retired deliberately. plain `run`
+// is the production path; the systemd unit calls it. remaining
+// safety, labeled: an interactive terminal (a dev checkout,
+// never systemd) with a production api base refuses without
+// --allow-prod-api, so a stray manual run against prod config
+// still cannot ingest/ack live or submit real bidipoqo jobs by
+// accident. --dev remains accepted for shadow-run scripts and
+// means the same interactive check applies.
 package main
 
 import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -33,20 +34,39 @@ var prodAPIHosts = map[string]bool{
 	"casuconsulto.click":           true,
 }
 
-// checkRunGuard is the step-3 safe default described above.
-func checkRunGuard(dev, allowProd bool, apiBase string) error {
-	if !dev {
-		return fmt.Errorf("go daemon is not cut over yet (spec step 5); " +
-			"use `run --dev` for a dev/shadow run")
-	}
-	if allowProd {
+// checkRunGuard: see package comment. interactive = stdin is a
+// character device (terminal); systemd services have no tty.
+func checkRunGuard(allowProd, interactive bool, apiBase string) error {
+	if allowProd || !interactive {
 		return nil
 	}
 	parsed, err := url.Parse(apiBase)
 	if err == nil && prodAPIHosts[parsed.Hostname()] {
-		return fmt.Errorf("api base %s is production; refusing without --allow-prod-api", apiBase)
+		return fmt.Errorf("api base %s is production and stdin is a terminal; "+
+			"refusing without --allow-prod-api (systemd runs are unaffected)", apiBase)
 	}
 	return nil
+}
+
+func stdinIsTerminal() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// versionString: -ldflags stamp wins; else vcs revision from
+// build info; else dev.
+func versionString() string {
+	v := version
+	if v == "dev" {
+		if info, ok := debug.ReadBuildInfo(); ok {
+			for _, s := range info.Settings {
+				if s.Key == "vcs.revision" && len(s.Value) >= 7 {
+					v = s.Value[:7]
+				}
+			}
+		}
+	}
+	return "bownser " + v
 }
 
 func main() {
@@ -56,7 +76,7 @@ func main() {
 	}
 	switch args[0] {
 	case "version", "--version", "-version":
-		fmt.Println("bownser", version)
+		fmt.Println(versionString())
 	case "run":
 		if err := runDaemon(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "bownser:", err)
@@ -70,8 +90,8 @@ func main() {
 
 func runDaemon(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	dev := fs.Bool("dev", false, "dev/shadow run (required until cutover)")
-	allowProd := fs.Bool("allow-prod-api", false, "allow production api base in dev run")
+	fs.Bool("dev", false, "dev/shadow run (accepted; interactive prod check still applies)")
+	allowProd := fs.Bool("allow-prod-api", false, "allow production api base from a terminal")
 	envFile := fs.String("env-file", envOr("ENV_FILE", ".env"), "path to .env configuration file")
 	fs.StringVar(envFile, "e", *envFile, "path to .env configuration file")
 	server := fs.String("server", "", "IRC server host (overrides IRC_SERVER)")
@@ -83,10 +103,10 @@ func runDaemon(args []string) error {
 	channels := fs.String("channels", "", "comma-separated channels (overrides IRC_CHANNELS)")
 	fs.StringVar(channels, "c", "", "comma-separated channels (overrides IRC_CHANNELS)")
 	apiBase := fs.String("api-base", "", "base URL for api (overrides BOUNCER_API_BASE)")
-	// accepted for python main.py parity; log verbosity shaping is
-	// f11 operability, not yet ported
-	fs.Bool("verbose", false, "verbose debug logging")
-	fs.Bool("v", false, "verbose debug logging")
+	verbose := fs.Bool("verbose", false, "enable verbose debug logging")
+	fs.BoolVar(verbose, "v", false, "enable verbose debug logging")
+	logFile := fs.String("log-file", "logs/bouncer-daemon.log", "path to daemon log file")
+	pidFile := fs.String("pid-file", "irc-bouncer.pid", "path to PID tracking file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -113,15 +133,32 @@ func runDaemon(args []string) error {
 		cfg.BouncerAPIBase = strings.TrimRight(*apiBase, "/")
 	}
 
-	if err := checkRunGuard(*dev, *allowProd, cfg.BouncerAPIBase); err != nil {
+	if err := checkRunGuard(*allowProd, stdinIsTerminal(), cfg.BouncerAPIBase); err != nil {
 		return err
 	}
 
-	log.SetFlags(log.LstdFlags)
-	log.Printf("Initializing irc-bouncer (go, dev run)...")
-	log.Printf("IRC Server: %s:%d (TLS=%v)", cfg.IRCServer, cfg.IRCPort, cfg.IRCTLS)
-	log.Printf("Nick: %s | Channels: %v", cfg.IRCNick, cfg.IRCChannels)
-	log.Printf("API Base: %s", cfg.BouncerAPIBase)
+	closeLog, err := setupLogging(*verbose, *logFile, os.Stderr)
+	if err != nil {
+		return err
+	}
+	defer closeLog()
+
+	// python main.py: alive pid -> warn + exit 0
+	ok, pidErr := checkAndWritePid(*pidFile)
+	if pidErr != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not write pid file %s: %v\n", *pidFile, pidErr)
+	}
+	if !ok {
+		logInfof("Another instance of irc-bouncer is already running according to %s. Exiting.", *pidFile)
+		os.Exit(0)
+	}
+	defer removePid(*pidFile)
+
+	logInfof("Initializing irc-bouncer...")
+	logDebugf("version %s verbose=%v log-file=%s pid-file=%s", versionString(), *verbose, *logFile, *pidFile)
+	logInfof("IRC Server: %s:%d (TLS=%v)", cfg.IRCServer, cfg.IRCPort, cfg.IRCTLS)
+	logInfof("Nick: %s | Channels: %v", cfg.IRCNick, cfg.IRCChannels)
+	logInfof("API Base: %s", cfg.BouncerAPIBase)
 
 	d := daemon.New(daemon.Options{Config: cfg})
 	ctx, stop := signal.NotifyContext(context.Background(),
@@ -129,7 +166,7 @@ func runDaemon(args []string) error {
 	defer stop()
 	d.Start()
 	<-ctx.Done()
-	log.Printf("Shutdown signal received.")
+	logInfof("Shutdown signal received.")
 	d.Stop()
 	return nil
 }
