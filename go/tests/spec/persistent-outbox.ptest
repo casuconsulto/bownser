@@ -1,0 +1,83 @@
+# f22 persistent outbox queue intake (phase 1.5, oz dec 13-14 2026;
+# deploy held dec 14 ~11:36 cst so f21+f22 ship together).
+# storage decision at build: sqlite (modernc pure-go = huge dep
+# tree, mattn = cgo) vs kv (network dep for a local queue) vs
+# stdlib append-only journal + snapshot compaction. smallest
+# trustworthy surface wins, labeled in code. shape is narrow:
+# pending outbound items + mark-read markers + acked-id
+# tombstones, nothing queryable. journal lean.
+#
+# semantics: persist before send, ack after send, at-least-once
+# (crash between wire send and journal ack = duplicate on replay,
+# inherent, labeled). kv outbox polling stays until f24 web
+# migration; kv-sourced items persist locally too so a daemon
+# restart mid-flight neither loses nor double-sends beyond the
+# at-least-once window. adaptive poll cadence dies at f24, not
+# here — f22 is the queue underneath both transports.
+
+feature f22 persistent outbox
+  case persist before send
+    given ws-published message or kv outbox item
+    when accepted
+    then journal record fsynced before send-queue dispatch
+         and before the ws ack envelope / send_state queued
+    given journal write fails / queue full
+    then ws publish refused with error envelope, nothing sent;
+         kv item left unacked in kv, retried next poll
+
+  case restart replay
+    given pending items in journal, daemon killed (no drain)
+    when daemon restarts
+    then unacked items replay in original order (per-conversation
+         ordering preserved), slash commands re-run through
+         submitOutbound, ws items republish send_state queued
+    given item acked before kill
+    then it does not replay
+
+  case ack after send
+    given item sent on the wire
+    then journal ack fsynced, then send_state sent (ws) /
+         kv ack (kv-sourced); in-flight cleared last
+    given wire send fails (irc disconnected)
+    then item stays pending, redispatches when connected,
+         no ack, no loss
+    given journal ack landed but kv ack failed
+    then kv redelivery deduped by tombstone, kv-acked without
+         resending
+
+  case dedupe / idempotency
+    given same client_id published twice while pending
+    then one journal record, one send, both acked ok
+    given same client_id republished after sent
+    then no resend; send_state sent republished (bounded
+         tombstone ring, last 1000 acked ids)
+
+  case crash safety
+    given torn final record (partial line / bad crc)
+    when journal opens
+    then tail truncated at first bad record, prior records
+         intact, daemon starts
+    given journal grows past compaction threshold with mostly
+         dead records
+    then snapshot rewrite (pending + markers + tombstones)
+         via temp file + fsync + rename + dir fsync
+
+  case bounded queue
+    given pending count at cap (default 5000)
+    when new item arrives
+    then refused (ws error / kv left for next poll), never
+         drop-oldest: outbound is user-typed, refusal is honest
+
+  case mark-read persistence (f21 deferral lands here)
+    given mark_read over ws
+    then journaled + fsynced before broadcast; hello after
+         restart carries the marker
+    given journal unavailable
+    then in-memory only, as f21, labeled in log
+
+  case kv regression
+    given kv outbox items, pacing, /np, /ai, echo
+    then behavior unchanged from f7/f8/f21 until f24 migration;
+         persistence is underneath, not a semantics change
+    given derived messages (np line, ai result, id "")
+    then not journaled; the command item is, until its ack
