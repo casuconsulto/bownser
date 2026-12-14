@@ -55,3 +55,33 @@ BOWNSER_API_TRUST_PROXY. caddy backups on both boxes
 rollback: remove caddy blocks + unset BOWNSER_API_LISTEN +
 restart daemon; kv ingest/outbox path untouched throughout
 (f24 retires it later, on evidence).
+
+## f21 pubsub (built dec 14 2026, not yet deployed to prod daemon)
+
+websocket at `GET /bownser/ws` (daemon path `/ws`), auth before
+upgrade (same session/bearer as f20; browser Origin must be
+casuconsulto.click or subdomain). transport decision: minimal
+RFC6455 server in stdlib, no vendored dep (rationale in
+internal/apiserver/ws.go). caddy reverse_proxy passes upgrade
+natively on both hops (cloudzy block verified plain
+reverse_proxy; no caddy change needed).
+
+protocol: json envelopes, seq monotonic per daemon run.
+server: hello{seq,status,conversations,mark_read}, event,
+users (channel-scoped snapshot on change), status, mark_read,
+send_state{client_id,state:queued|sent}, resync, subscribed,
+ack, error, pong. client: subscribe{conversations},
+message{client_id,conversation,text,kind?},
+control{client_id,conversation,action:join|part|topic|mode|raw,
+text}, mark_read{conversation,event_id}, ping.
+resume `?last_seq=N`: replay ring (1000) after hello, gap ->
+resync. slow consumers dropped close 1013, publish never
+blocks irc. per-connection publish limit 120/min.
+client messages route through submitOutbound (same slash-
+command/pacing/sanitization/echo semantics as kv outbox);
+ws ids ack as send_state, the shape f22's queue publishes.
+mark_read in-memory only until f22.
+
+deploy next step (oz/parent approval): binary swap + restart
+bouncer-go (brief irc reconnect), verify wss through both
+caddy hops: unauthed 401, authed hello, live event.
