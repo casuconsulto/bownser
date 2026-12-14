@@ -32,7 +32,7 @@ func (d *Daemon) Conversations() []apiserver.Conversation {
 		}
 		seen[channel] = true
 		out = append(out, apiserver.Conversation{
-			ID:       "irc:" + d.cfg.IRCServer + ":" + channel,
+			ID:       d.conversationID(channel),
 			Protocol: "irc",
 			Server:   d.cfg.IRCServer,
 			Channel:  channel,
@@ -61,14 +61,7 @@ func (d *Daemon) startAPI(ctx context.Context) {
 	if addr == "" {
 		return
 	}
-	srv := apiserver.New(apiserver.Options{
-		PasscodeHash: d.cfg.APIPasscodeHash,
-		Secret:       d.cfg.APISessionSecret,
-		MachineToken: d.cfg.APIMachineToken,
-		TrustProxy:   d.cfg.APITrustProxy,
-		State:        d,
-		Logf:         d.logf,
-	})
+	srv := d.apiServer
 	if !srv.Configured() {
 		d.logf("api: BOWNSER_API_LISTEN set but no auth material " +
 			"(BOUNCER_UI_PASSCODE_HASH/BOUNCER_UI_SECRET/BOWNSER_API_TOKEN); " +

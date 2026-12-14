@@ -184,25 +184,6 @@ func (s *Server) MarkRead(conversation string) string {
 	return s.hubLocked().markRead[conversation]
 }
 
-func (s *Server) helloEnvelope() envelope {
-	st := Status{}
-	convs := []Conversation{}
-	if s.opts.State != nil {
-		st = s.opts.State.Status()
-		convs = s.opts.State.Conversations()
-	}
-	s.mu.Lock()
-	h := s.hubLocked()
-	mr := make(map[string]string, len(h.markRead))
-	for k, v := range h.markRead {
-		mr[k] = v
-	}
-	seq := h.seq
-	s.mu.Unlock()
-	return envelope{Type: "hello", Seq: seq, Status: &st,
-		Conversations: convs, MarkRead: mr}
-}
-
 // originAllowed: no Origin (tui/machine) ok; browser Origin must
 // be casuconsulto.click or a subdomain. cookie-authenticated ws
 // is not a public api; this is the csrf-shaped guard.

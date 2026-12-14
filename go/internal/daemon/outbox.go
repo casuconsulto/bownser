@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/ozmos343/bownser/go/internal/aicommand"
@@ -42,12 +43,26 @@ func (d *Daemon) initSendQueue() {
 }
 
 // handleAck is _handle_ack: ack to the api, clear in-flight either
-// way (a failed ack must not wedge the message forever).
+// way (a failed ack must not wedge the message forever). ws ids
+// (f21 pubsub publishes) ack as send_state envelopes, never kv.
 func (d *Daemon) handleAck(ids []string) {
 	if len(ids) == 0 {
 		return
 	}
-	success := d.api.Ack(ids)
+	var kvIDs []string
+	for _, id := range ids {
+		if strings.HasPrefix(id, "ws:") {
+			if d.apiServer != nil {
+				d.apiServer.PublishSendState(strings.TrimPrefix(id, "ws:"), "sent")
+			}
+		} else {
+			kvIDs = append(kvIDs, id)
+		}
+	}
+	success := true
+	if len(kvIDs) > 0 {
+		success = d.api.Ack(kvIDs)
+	}
 	d.inFlightMu.Lock()
 	for _, mid := range ids {
 		delete(d.inFlight, mid)
@@ -83,6 +98,7 @@ func (d *Daemon) handleOutboundEcho(msg sendqueue.Message, line string) {
 		Prefix:  &prefix,
 	}
 	d.logNDJSON(echo)
+	d.publishEvent(echo)
 	d.bufferMu.Lock()
 	if len(d.buffer) >= d.bufferCap {
 		d.buffer = d.buffer[1:]
@@ -95,14 +111,7 @@ func (d *Daemon) handleOutboundEcho(msg sendqueue.Message, line string) {
 // fresh message (id "" so the queue never acks a phantom), ack the
 // command either way. silence when nothing playing.
 func (d *Daemon) handleNPCommand(mid, channel, text string) {
-	defer func() {
-		if !d.api.Ack([]string{mid}) {
-			d.logf("np: ack failed for %s", mid)
-		}
-		d.inFlightMu.Lock()
-		delete(d.inFlight, mid)
-		d.inFlightMu.Unlock()
-	}()
+	defer d.handleAck([]string{mid})
 	withLink, _ := parseNPCommand(text)
 	fetch := d.opts.NowPlayingFetch
 	if fetch == nil {
@@ -181,55 +190,10 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 			continue
 		}
 		d.inFlightMu.Unlock()
-
-		kind := item.Kind
-		// slash commands are consumed here, never sent as chat.
-		// the ui sends kind "message" for normal chat lines;
-		// anything else (action/join/part/raw) is never a command.
-		if kind == "privmsg" || kind == "message" {
-			if _, isNP := parseNPCommand(item.Text); isNP {
-				d.markInFlight(mid)
-				go d.handleNPCommand(mid, item.Channel, item.Text)
-				continue
-			}
-			// extra hook (tests/future commands): consumes,
-			// owns ack
-			if d.opts.Intercept != nil {
-				ack := func() { d.handleAck([]string{mid}) }
-				if d.opts.Intercept(mid, item.Channel, item.Text, ack) {
-					d.markInFlight(mid)
-					continue
-				}
-			}
-			// /ai is consumed too: relayed to a tacitus worker
-			// via bidipoqo, never sent to irc as chat (the
-			// worker only answers; the daemon polls the job
-			// and posts "ai task: ..." + the answer itself)
-			if _, isAI := aicommand.Parse(item.Text); isAI {
-				d.markInFlight(mid)
-				mid, channel, text := mid, item.Channel, item.Text
-				if !d.spawnAI(func(ctx context.Context) {
-					d.handleAICommand(mid, channel, text)
-				}) {
-					// shutting down: leave unacked so the
-					// item redelivers next start
-					d.inFlightMu.Lock()
-					delete(d.inFlight, mid)
-					d.inFlightMu.Unlock()
-				}
-				continue
-			}
-		}
-
 		d.markInFlight(mid)
-		newMsgs = append(newMsgs, sendqueue.Message{
-			ID:      mid,
-			Channel: item.Channel,
-			Text:    item.Text,
-			Kind:    kind,
-			TS:      item.TS,
-			Extra:   item.Raw,
-		})
+		if msg := d.submitOutbound(mid, item.Channel, item.Text, item.Kind, item.TS, item.Raw); msg != nil {
+			newMsgs = append(newMsgs, *msg)
+		}
 	}
 	if len(newMsgs) > 0 {
 		d.logf("Enqueued %d messages from outbox", len(newMsgs))
@@ -242,4 +206,43 @@ func (d *Daemon) markInFlight(mid string) {
 	d.inFlightMu.Lock()
 	d.inFlight[mid] = true
 	d.inFlightMu.Unlock()
+}
+
+// submitOutbound is the shared outbound path for kv outbox items
+// and f21 pubsub publishes: slash commands (/np, hook, /ai) are
+// consumed here, never sent as chat; anything else returns the
+// send-queue message. caller marks in-flight first.
+func (d *Daemon) submitOutbound(mid, channel, text, kind string, ts *float64, raw map[string]any) *sendqueue.Message {
+	// the ui sends kind "message" for normal chat lines;
+	// anything else (action/join/part/raw) is never a command.
+	if kind == "privmsg" || kind == "message" {
+		if _, isNP := parseNPCommand(text); isNP {
+			go d.handleNPCommand(mid, channel, text)
+			return nil
+		}
+		// extra hook (tests/future commands): consumes, owns ack
+		if d.opts.Intercept != nil {
+			ack := func() { d.handleAck([]string{mid}) }
+			if d.opts.Intercept(mid, channel, text, ack) {
+				return nil
+			}
+		}
+		// /ai is consumed too: relayed to a tacitus worker via
+		// bidipoqo, never sent to irc as chat
+		if _, isAI := aicommand.Parse(text); isAI {
+			if !d.spawnAI(func(ctx context.Context) {
+				d.handleAICommand(mid, channel, text)
+			}) {
+				// shutting down: leave unacked so the item
+				// redelivers next start (kv) / client resends (ws)
+				d.inFlightMu.Lock()
+				delete(d.inFlight, mid)
+				d.inFlightMu.Unlock()
+			}
+			return nil
+		}
+	}
+	return &sendqueue.Message{
+		ID: mid, Channel: channel, Text: text, Kind: kind, TS: ts, Extra: raw,
+	}
 }

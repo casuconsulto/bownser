@@ -13,6 +13,7 @@ import (
 
 	"github.com/ozmos343/bownser/go/internal/aicommand"
 	"github.com/ozmos343/bownser/go/internal/apiclient"
+	"github.com/ozmos343/bownser/go/internal/apiserver"
 	"github.com/ozmos343/bownser/go/internal/archive"
 	"github.com/ozmos343/bownser/go/internal/burst"
 	"github.com/ozmos343/bownser/go/internal/channelstate"
@@ -64,6 +65,7 @@ type Daemon struct {
 	logf   func(format string, args ...any)
 	opts   Options
 
+	apiServer *apiserver.Server
 	client    *irc.Client
 	state     *channelstate.State
 	burst     *burst.Manager
@@ -155,6 +157,18 @@ func New(opts Options) *Daemon {
 	d.burst = d.newBurst()
 	d.initSendQueue()
 	d.initArchive()
+	// f20/f21 api server exists from construction so publish
+	// points never nil-check transport state; listener itself
+	// starts only when configured (startAPI).
+	d.apiServer = apiserver.New(apiserver.Options{
+		PasscodeHash: cfg.APIPasscodeHash,
+		Secret:       cfg.APISessionSecret,
+		MachineToken: cfg.APIMachineToken,
+		TrustProxy:   cfg.APITrustProxy,
+		State:        d,
+		OnCommand:    d.handlePubsubCommand,
+		Logf:         logf,
+	})
 	return d
 }
 
@@ -216,6 +230,7 @@ func (d *Daemon) HandleEvent(ev *irc.Event) error {
 		}
 		d.logf("users %s changed: %s %s %s",
 			channel, ev.Type, ev.Nick, strings.TrimSpace(ev.Text))
+		d.publishUsers(ev.Channel)
 	}
 
 	// ndjson append: the enriched event, names included, so the
@@ -253,6 +268,7 @@ func (d *Daemon) appendToIngest(events []*irc.Event) {
 			ev = &clone
 		}
 		ingestEvents = append(ingestEvents, ev)
+		d.publishEvent(ev)
 	}
 	d.bufferMu.Lock()
 	for _, ev := range ingestEvents {
@@ -371,6 +387,9 @@ func (d *Daemon) heartbeatOnce() {
 		Nick:   d.client.Nick(),
 		Server: d.cfg.IRCServer,
 	})
+	if d.apiServer != nil {
+		d.apiServer.PublishStatus()
+	}
 }
 
 func (d *Daemon) heartbeatLoop(ctx context.Context) {
