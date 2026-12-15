@@ -25,7 +25,11 @@ scripts and prototypes, js for web.
 
 - go core daemon; bubbletea for the tui when the tui slice comes.
 - sequence above is fixed: bouncer port -> messenger -> other
-  interfaces. no cathedral before the port proves out.
+  interfaces. no cathedral before the port proves out. amended
+  dec 14: phase 1.5 (api + pubsub) and phase 4 (multi-user,
+  tacitus identity) slot between the port and messenger — phase 4
+  after 1.5, before messenger (oz, dec 14 ~21:54 cst). messenger
+  and other interfaces follow in the order above.
 - a matrix homeserver is wanted "at some point", feasibility
   permitting; matrix work is useful regardless of the homeserver.
 - port means port: faithful recreation of the original in features
@@ -58,7 +62,12 @@ scripts and prototypes, js for web.
   phase 1.5 api/pubsub are namespaced from day one
   (`irc:<server>:<channel>`, `messenger:<id>`, `matrix:<id>`,
   `discord:<id>`) so multi-server and later backends are additive,
-  not a migration.
+  not a migration. amended dec 14 ~21:54 cst (oz): f25 (multi-
+  server) folds into f27 (multi-user) — supervisor keyed
+  (user, server) from the start, oz is user one, conversation ids
+  land in final shape `irc:<user>:<server>:<channel>` once. no
+  intermediate single-user multi-server shape, no double namespace
+  migration.
 - discord backend someday (oz, dec 13 ~18:21 cst): "connect to
   discord somehow some day lol." someday means someday — after
   messenger, route decided then (f26).
@@ -231,7 +240,10 @@ phase 1 — go bouncer port (faithful):
   ack after send, echo mirror.
 - f8 `/ai`: intercept, bidipoqo submit origin `hardchats` + chain,
   reply posted, failure surfaces in-channel. (exact contract from
-  box source inventory.)
+  box source inventory.) build f8 minimal, shim-shaped where free:
+  phase 4 (f30) retires it or demotes it to a deprecated mention
+  shim, but it must exist until f28+f30 prove out or parity
+  cutover breaks. do not skip it, do not gold-plate it.
 - f9 archive: daily ndjson identical naming/format; drive flush if
   configured. archive service port is f9b, decided at inventory.
 - f10 shutdown: sigint/sigterm drain + final flush + polite quit.
@@ -291,8 +303,10 @@ feature numbers continue the sequence, order is build order):
   - control surface: join/part/topic/mode/nick from the ui with
     server confirmation; granular connection state (irc down vs
     api down vs queue backed up as distinct states).
-  - `/ai` as a job: submitted -> working -> settled states,
-    cancel possible.
+  - tacitus presence + mention state (phase 4, f28/f31):
+    online/away, last ack, read-only session view. replaces the
+    earlier "`/ai` as a job" slice — under the shim ruling `/ai`
+    is just a mention, job state is not bownser's to show.
   - unified conversation list across protocols (irc/messenger/
     matrix/discord same composer, protocol badge).
   guardrail: hardchats' identity is lean. capabilities earn their
@@ -307,8 +321,10 @@ phase 2 — messenger:
   edits/unsends/read receipts into ingest + archive, outbound via
   outbox routing, mark-read, typing where the protocol allows.
 - f14 voice clips sent as voice clips (the declaration, not a file
-  attachment), attachments both ways (download to media store,
-  upload via existing up-service path).
+  attachment), attachments both ways. media lands in the up
+  service both directions (oz, dec 14 ~16:13 cst: up service
+  extracted, uploading is a hardchats client feature); the daemon
+  passes urls through and stores no blobs.
 - f15 session health: reconnect/backoff, session-invalidation
   detection surfaced loudly (hardchats status + log), never silent
   death.
@@ -327,12 +343,13 @@ phase 3 — other interfaces:
   f17 proves matrix is wanted daily.
 - f19 superseded by f24 (phase 1.5): web hardchats as a client of
   the core api happens before messenger, not in phase 3.
-- f25 multiple irc servers: per-server config (host/tls/sasl/
-  nickserv/nick/channels), one supervisor per server, conversations
-  namespaced `irc:<server>:<channel>`, per-server status in api/
-  pubsub, outbox routing by namespace. after phase 1.5 proves the
-  bus; exact slot vs messenger decided then (messenger first is
-  the standing sequence).
+- f25 multiple irc servers: folded into f27 (oz, dec 14 ~21:54
+  cst). per-server config (host/tls/sasl/nickserv/nick/channels)
+  and per-server status in api/pubsub survive as f27 requirements;
+  the supervisor is keyed (user, server) from the start and
+  conversation ids take final shape `irc:<user>:<server>:<channel>`
+  once, rather than `irc:<server>:<channel>` for one phase and a
+  second namespace migration after. outbox routing by namespace.
 - f26 discord backend (someday): routes to decide at build —
   official bot api (legit, but bot identity, no user dms, must be
   invited to servers), user-account client (selfbot: tos violation,
@@ -353,15 +370,17 @@ own irc account, driven through bownser; stop using the `/ai` thing;
 tacitus monitors bownser directly with a polling script (pair-programming
 watcher pattern); oz interacts with tacitus via mention. supporting
 multiple users in bownser is the general shape, tacitus is user two.
-- f27 user model: bownser serves N users, each with own irc
-  connections (per f25 server config, per user), own nick/nickserv/
+- f27 user model (f25 folded in, oz dec 14 ~21:54 cst): bownser
+  serves N users, each with own irc connections (per-server config
+  per user: host/tls/sasl/nickserv/nick/channels), own nick/nickserv/
   sasl credentials (600-perm files on box, outside git), own channel
-  set, own archive namespace, own read markers. conversation ids
-  namespace by user: `irc:<user>:<server>:<channel>` (additive over
-  f25's `irc:<server>:<channel>`; oz's existing ids migrate or alias,
-  decided at build with the f24 client in hand). supervisor per
-  (user, server); one user's reconnect storm never stalls another's
-  socket. general-purpose shape, two-operator reality: oz + tacitus.
+  set, own archive namespace, own read markers. oz is user one.
+  conversation ids take final shape once:
+  `irc:<user>:<server>:<channel>` (oz's existing ids migrate or
+  alias into it at build, with the f24 client in hand; no
+  intermediate `irc:<server>:<channel>` shape). supervisor per
+  (user, server) from the start; per-server status in api/pubsub;
+  one user's reconnect storm never stalls another's socket. general-purpose shape, two-operator reality: oz + tacitus.
   not a public service; adding a user is a config + credentials act
   by oz, no self-serve signup.
 - f28 tacitus identity: own nick (tacitus, register nickserv if the
@@ -420,11 +439,11 @@ multiple users in bownser is the general shape, tacitus is user two.
   different trust shape from box-hosted. decide deliberately: box
   default (ours, mirrored state), shell as failover/mirror candidate,
   never sole copy of anything irreplaceable on someone else's machine.
-- sequence: after phase 1.5 (f20-f24) proves the bus — multi-user
-  on the kv path would build the wrong thing twice. slot vs messenger
-  (f12+, gated on oz go + cookies) decided by oz; tacitus lean:
-  f27-f31 before messenger, it removes the `/ai` hack and the tag
-  bridge, both daily friction.
+- sequence (oz, dec 14 ~21:54 cst): phase 4 after phase 1.5
+  (f20-f24) proves the bus, before messenger — multi-user on the
+  kv path would build the wrong thing twice, and f27-f31 removes
+  the `/ai` hack and the tag bridge, both daily friction.
+  messenger (f12+, gated on oz go + cookies) follows phase 4.
 
 non-goals: reimplementing lightspeed; a public/multi-user service
 (general-purpose shape; dec 14 amendment: two-operator reality,
@@ -448,7 +467,8 @@ design); federation in phase 3's first slice; touching tcpbot
 3. **pipeline.** burst/ansi + shadow (f5), ingest (f6), outbox/
    send queue (f7), archive ndjson (f9), shutdown (f10).
 4. **`/ai`** (f8) against bidipoqo, proof in `#hardchats-test`,
-   never `#tcpdirect`.
+   never `#tcpdirect`. minimal, shim-shaped where free — phase 4
+   retires it (f30), but parity cutover needs it until then.
 5. **shadow run + cutover.** test nick, golden payload comparison,
    then systemd swap on the box, memory cap carried over, python
    unit retained disabled for rollback. oz's live check: hardchats
@@ -458,6 +478,13 @@ design); federation in phase 3's first slice; touching tcpbot
    hardchats migration with kv parity check. proof: hardchats
    send/receive/users/art over the bus, queue survives a daemon
    restart mid-send, unauthenticated requests refused.
+5.6. **multi-user + tacitus identity** (f27-f31, phase 4; f25
+   folded into f27). user model + (user, server) supervisor, ids
+   in final shape once, tacitus nick/presence, drive api + mcp,
+   mention monitoring, `/ai` retirement/shim, oz read-only view.
+   proof: tacitus speaks as himself in `#hardchats-test` then
+   `#tcpdirect`, mention wakes him, oz kill switch drops the
+   connection. before messenger (oz, dec 14 ~21:54 cst).
 6. **messenger spike** (f12) — blocker: oz's explicit go + cookies.
    scoped hold: everything else proceeds without it.
 7. **messenger backend** (f13-f15), dev first, daily-driver check
@@ -488,10 +515,12 @@ to anything user-facing.
 - matrix account: does oz already have one somewhere for f17, or
   does f18 (own homeserver) come first by necessity?
 - phase 4 (dec 14): tacitus nick availability/nickserv registration
-  on ircd.chat; conversation-id migration shape for oz's existing
-  ids; mcp surface as casu-mcp module vs standalone; mention-trigger
-  set beyond name/dm; sniff shell terms (specs, root/user, daemon
-  policy) and whether it hosts anything; f27-f31 slot vs messenger.
+  on ircd.chat; conversation-id migration/alias shape for oz's
+  existing ids into `irc:<user>:<server>:<channel>`; mcp surface as
+  casu-mcp module vs standalone; mention-trigger set beyond name/dm;
+  sniff shell terms (specs, root/user, daemon policy) and whether
+  it hosts anything. slot decided dec 14 ~21:54 cst: after phase
+  1.5, before messenger, f25 folded into f27.
 - tui client protocol transport: unix socket on the box + ssh, or
   authenticated websocket so it works from the laptop directly?
   lean: websocket, token auth, same passcode family as hardchats.
@@ -506,8 +535,14 @@ to anything user-facing.
   that outcome is acceptable if named, not if discovered silently.
 - protocol churn: messagix/mautrix bumps are routine maintenance,
   budgeted as such; pinned versions, bump deliberately, tests first.
-- scope: three phases, one daemon. the sequence is the scope
-  control; phase 3 does not start early because it is interesting.
+- scope: four phases (plus 1.5), one daemon. the sequence is the
+  scope control; later phases do not start early because they are
+  interesting.
+- phase 4 identity risk: a second identity with its own
+  credentials and an agent driving it. conduct rules (speak when
+  named, privacy boundary, no private relay, flood caps), scoped
+  token, rate limits, and oz's kill switch (f29) are the controls;
+  they are designed in f27-f31, not accreted after an incident.
 - phase 1.5 auth surface: the daemon terminates authenticated
   client connections for the first time. token issuance, resume,
   and rate limiting are designed in f20, not accreted; a bogus-
