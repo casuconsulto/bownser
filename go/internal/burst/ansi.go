@@ -151,7 +151,7 @@ func IsSingleLineArt(text string) bool {
 }
 
 // ClassifyBurst mirrors classify_burst, rule order included
-// (1, 2, 3, 4, 6 figlet, 7 repeated-char, 5 dense pair).
+// (1, 2, 3, 4, 6 figlet, 7 repeated-char, 8 composite, 5 dense pair).
 func ClassifyBurst(lines []string) (bool, string, float64) {
 	if len(lines) == 0 {
 		return false, "empty", 0.0
@@ -306,6 +306,41 @@ func ClassifyBurst(lines []string) (bool, string, float64) {
 		if float64(repLines)/float64(nonEmpty) >= 0.8 &&
 			(longestRun >= 4 || totalInk >= 20) {
 			return true, "repeated_char_art", 0.85
+		}
+	}
+
+	// rule 8: composite figure+banner art (oz, dec 15 2026: tcpbot
+	// goat + "GOATMOANIN" figlet banner sailed through dec 14 and
+	// 15). one half punctuation figure, one half letter/digit
+	// banner ink, so each single-signal rule dilutes below its
+	// threshold: art lines 7/16, overall alpha 0.31, banner lines
+	// 109 wide. the conjunction is the signal: tall burst, solid
+	// minority of individually-art lines, low overall alpha, char
+	// runs everywhere, almost no wordlike token. chat with
+	// dividers fails the wordlike guard; pasted code and link
+	// lists fail the art-line floor. validated against the dec
+	// 13-15 shadow log (575 bursts): flips exactly the two goat
+	// bursts, zero model-chat bursts.
+	if nonEmpty >= 6 && artRatio >= 0.35 && overallAlphaRatio < 0.45 {
+		runLines, tokens, wordlikeTokens := 0, 0, 0
+		for _, line := range lines {
+			clean := strings.TrimRightFunc(StripIRC(line), unicode.IsSpace)
+			if strings.TrimSpace(clean) == "" {
+				continue
+			}
+			if hasCharRun(clean) {
+				runLines++
+			}
+			for _, tok := range strings.Fields(clean) {
+				tokens++
+				if wordlike(tok) {
+					wordlikeTokens++
+				}
+			}
+		}
+		if float64(runLines)/float64(nonEmpty) >= 0.6 &&
+			tokens > 0 && float64(wordlikeTokens)/float64(tokens) < 0.10 {
+			return true, "composite_art", 0.85
 		}
 	}
 

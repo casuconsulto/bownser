@@ -165,3 +165,80 @@ func TestClassifyEmptyAndAllEmpty(t *testing.T) {
 		t.Fatalf("single art = %v %q %v", isArt, reason, conf)
 	}
 }
+
+// tcpbot goat + "GOATMOANIN" figlet banner composite, #tcpdirect
+// dec 14 + 15 2026 (oz: "missed this one somehow"). exact lines
+// from the shadow log. figure half punctuation art, banner half
+// letter/digit ink: art lines 7/16, overall alpha 0.31, banner
+// lines 109 wide, so rules 3/4/6 all dilute below threshold.
+func TestClassifyBurstCompositeBannerArt(t *testing.T) {
+	goat := []string{
+		"      ___.       _________________\u000f",
+		"     //  \\\\     / MMMMMMMMMMMMMM /\u000f",
+		"    ((   ''    / _______________/\u000f",
+		"     \\\\__,    /_/  *violiently*\u000f",
+		"    /6 (%)\\,\u000f",
+		"   (__/:\";,;\\--____----_\u000f",
+		"    ;; :';,:';`;,';,;';`,`_\u000f",
+		"      ;:,;;';';,;':,';';,-5\\\u000f",
+		"       ;,;,;';';,;':;';'; 5/\u000f",
+		"       / ;,';';,;';,;';;'\u000f",
+		"      / / |';/~~~~~\\';;'   dP\"\"b8  dP\"Yb     db    888888     8b    d8  dP\"Yb     db    88b 88 88 88b 88  .o.\u000f",
+		"     ( 5  | |      || |   dP   `\" dP   Yb   dPYb     88       88b  d88 dP   Yb   dPYb   88Yb88 88 88Yb88 ,dP'\u000f",
+		"      \\_\\ | |      || |   Yb  \"88 Yb   dP  dP__Yb    88       88YbdP88 Yb   dP  dP__Yb  88 Y88 88 88 Y88\u000f",
+		"       \\5 | |      || |    YboodP  YbodP  dP\"\"\"\"Yb   88       88 YY 88  YbodP  dP\"\"\"\"Yb 88  Y8 88 88  Y8\u000f",
+		"          5_|      55_|\u000f",
+		"          55/      555/\u000f",
+	}
+	isArt, reason, conf := ClassifyBurst(goat)
+	if !isArt || reason != "composite_art" || conf < 0.8 {
+		t.Fatalf("ClassifyBurst = %v %q %v", isArt, reason, conf)
+	}
+}
+
+func TestCompositeArtNegatives(t *testing.T) {
+	// chat with dividers: art-line ratio clears the floor, but
+	// tokens read like words.
+	chat := []string{
+		"ok so the deploy plan for tonight",
+		"------------------------------",
+		"first we snapshot the database",
+		"then we swap the binary over",
+		"------------------------------",
+		"watch the logs for ten minutes",
+		"if anything looks off we roll back",
+		"------------------------------",
+	}
+	if isArt, reason, _ := ClassifyBurst(chat); isArt || reason != "normal_text" {
+		t.Fatalf("chat ClassifyBurst = %v %q", isArt, reason)
+	}
+	// pasted code: punctuation-dense, few wordlike tokens, but no
+	// individual art lines and alpha ratio stays high.
+	code := []string{
+		"func main() {",
+		"  x := compute(a, b)",
+		"  if x > 10 {",
+		"    log.Println(x)",
+		"  }",
+		"  return nil",
+		"}",
+		"// done",
+	}
+	if isArt, reason, _ := ClassifyBurst(code); isArt || reason != "normal_text" {
+		t.Fatalf("code ClassifyBurst = %v %q", isArt, reason)
+	}
+	// link list: tokens not wordlike, lines not art lines.
+	links := []string{
+		"check https://example.com/foo/bar",
+		"and https://example.com/baz/qux",
+		"also https://example.com/a/b/c",
+		"https://example.com/d/e/f",
+		"https://example.com/g/h/i",
+		"https://example.com/j/k/l",
+		"https://example.com/m/n/o",
+		"https://example.com/p/q/r",
+	}
+	if isArt, reason, _ := ClassifyBurst(links); isArt || reason != "normal_text" {
+		t.Fatalf("links ClassifyBurst = %v %q", isArt, reason)
+	}
+}

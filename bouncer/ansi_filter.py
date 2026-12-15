@@ -213,6 +213,38 @@ def classify_burst(lines: List[str]) -> Tuple[bool, str, float]:
                 and (longest_run >= 4 or total_ink >= 20)):
             return (True, "repeated_char_art", 0.85)
 
+    # Rule 8: Composite figure+banner art (oz, dec 15 2026: tcpbot
+    # goat + "GOATMOANIN" figlet banner sailed through dec 14 and
+    # 15). One half punctuation figure, one half letter/digit
+    # banner ink, so each single-signal rule dilutes below its
+    # threshold: art lines 7/16 (rule 3 wants >=50%), overall
+    # alpha 0.31 (rule 4 wants <0.25), banner lines 109 wide
+    # (figlet rule caps width at 80 and wants uniform widths).
+    # The conjunction is the signal: a tall burst where a solid
+    # minority of lines are individually art, overall alpha stays
+    # low, char runs are everywhere, and almost no token reads
+    # like a word. Chat with dividers fails the wordlike guard;
+    # pasted code and link lists fail the art-line floor.
+    # Validated against the dec 13-15 shadow log (575 bursts):
+    # flips exactly the two goat bursts, zero model-chat bursts.
+    if non_empty >= 6 and art_ratio >= 0.35 and overall_alpha_ratio < 0.45:
+        run_lines = 0
+        tokens = 0
+        wordlike = 0
+        for line in lines:
+            clean = strip_irc(str(line)).rstrip()
+            if not clean.strip():
+                continue
+            if CHAR_RUN.search(clean):
+                run_lines += 1
+            for tok in clean.split():
+                tokens += 1
+                if WORDLIKE.match(tok) and VOWEL.search(tok):
+                    wordlike += 1
+        if (run_lines / non_empty >= 0.6
+                and tokens > 0 and wordlike / tokens < 0.10):
+            return (True, "composite_art", 0.85)
+
     # Rule 5: 2-line burst with high art concentration
     if total_lines == 2 and (art_line_count == 2 or avg_blocks >= 2.0 or avg_colors >= 4.0):
         return (True, "dense_art_pair", 0.80)
