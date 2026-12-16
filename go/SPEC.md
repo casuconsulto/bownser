@@ -272,7 +272,8 @@ feature numbers continue the sequence, order is build order):
   restart, per-conversation ordering, in-flight dedupe. replaces
   the kv outbox + adaptive polling; the 300ms/2.5s cadence hack
   dies here.
-  built dec 14 2026 (deploy held by oz, f21+f22 together):
+  built dec 14 2026, deployed dec 16 2026 ~02:51 cst with f21
+  (oz approved; record in go/API.md):
   storage decided stdlib append-only journal + snapshot
   compaction instead of sqlite/kv (modernc dep tree / mattn cgo
   break the zero-dep static binary; kv is a network dep for a
