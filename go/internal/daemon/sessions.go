@@ -208,9 +208,6 @@ func (d *Daemon) openLedger() {
 // /quote raw privmsg/notice is a thing said and records.
 func (d *Daemon) handleSentLedger(msg sendqueue.Message) {
 	ledger := d.rootDaemon().ledger
-	if ledger == nil {
-		return
-	}
 	channel, text := msg.Channel, msg.Text
 	switch msg.Kind {
 	case "privmsg", "message", "action", "notice", "":
@@ -227,6 +224,14 @@ func (d *Daemon) handleSentLedger(msg sendqueue.Message) {
 	source := msg.Source
 	if source == "" {
 		source = "command" // derived (np/ai) or hook-generated
+	}
+	// f34 on-send corpus append: same seam, own words only,
+	// filtered/deduped inside. runs even without a ledger.
+	if svc := d.rootDaemon().completeSvc; svc != nil {
+		svc.Add(d.userName(), text)
+	}
+	if ledger == nil {
+		return
 	}
 	_, err := ledger.Append(sentledger.Record{
 		TS:       float64(time.Now().UnixNano()) / 1e9,

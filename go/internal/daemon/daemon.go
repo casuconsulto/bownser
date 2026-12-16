@@ -19,6 +19,7 @@ import (
 	"github.com/ozmos343/bownser/go/internal/archive"
 	"github.com/ozmos343/bownser/go/internal/burst"
 	"github.com/ozmos343/bownser/go/internal/channelstate"
+	"github.com/ozmos343/bownser/go/internal/complete"
 	"github.com/ozmos343/bownser/go/internal/config"
 	"github.com/ozmos343/bownser/go/internal/holder"
 	"github.com/ozmos343/bownser/go/internal/irc"
@@ -83,6 +84,7 @@ type Daemon struct {
 	daemonLogDir string  // shared journal/ledger base
 	others       []*Daemon
 	ledger       *sentledger.Ledger
+	completeSvc  *complete.Service // f34, coordinator only
 	api          API
 	outbox       API
 	logf         func(format string, args ...any)
@@ -256,6 +258,7 @@ func New(opts Options) *Daemon {
 	d.daemonLogDir = cfg.LogDir
 	d.openOutboxStore()
 	d.openLedger()
+	d.openComplete(cfg, accounts)
 	d.initSession(opts)
 	// api server exists from construction so publish points
 	// never nil-check transport state; listener starts only
@@ -287,6 +290,7 @@ func New(opts Options) *Daemon {
 		SessionUser:   cfg.PasscodeAccountName(),
 		KnownUsers:    d.knownUsers(),
 		Ledger:        d.ledger,
+		Complete:      d.completeSvc,
 		Logf:          logf,
 	})
 	d.buildSessions(accounts, rootAccount.Name, rootServer.Name)

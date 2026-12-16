@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ozmos343/bownser/go/internal/apiserver"
+	"github.com/ozmos343/bownser/go/internal/complete"
 	"github.com/ozmos343/bownser/go/internal/config"
 )
 
@@ -92,6 +95,41 @@ func runAPI(args []string) error {
 	if addr == "" {
 		addr = "127.0.0.1:8015"
 	}
+	// f34: standalone api serves /complete from the same corpus
+	// sources the daemon would (dev/preview proof shape).
+	sources := map[string]complete.UserSources{}
+	for _, acct := range cfg.Accounts() {
+		src := complete.UserSources{
+			LedgerPath: filepath.Join(cfg.LogDir, "sent-ledger", acct.Name+".ndjson"),
+		}
+		for _, srvCfg := range acct.Servers {
+			logDir := srvCfg.LogDir
+			if logDir == "" {
+				logDir = filepath.Join(cfg.LogDir, "users", acct.Name, srvCfg.Name)
+			}
+			src.Archives = append(src.Archives,
+				complete.ArchiveSource{Dir: logDir, Nick: srvCfg.Nick})
+		}
+		sources[acct.Name] = src
+	}
+	completeDir := cfg.CompleteDir
+	if completeDir == "" {
+		completeDir = filepath.Join(cfg.LogDir, "complete-corpus")
+	} else if completeDir == "off" {
+		completeDir = ""
+	}
+	completeSvc, _ := complete.NewService(complete.Options{
+		Dir: completeDir,
+		Model: &complete.HarnessModel{
+			BaseURL: cfg.CompleteHarnessURL, ModelName: cfg.CompleteModel,
+		},
+		KillSwitch: cfg.CompleteDisabled,
+		Timeout:    time.Duration(cfg.CompleteTimeoutMS) * time.Millisecond,
+		Sources:    sources,
+	})
+	if completeSvc != nil {
+		go completeSvc.RefreshAll()
+	}
 	srv := apiserver.New(apiserver.Options{
 		PasscodeHash:  cfg.APIPasscodeHash,
 		Secret:        cfg.APISessionSecret,
@@ -104,6 +142,7 @@ func runAPI(args []string) error {
 		MCPUser:       cfg.MCPAccountName(),
 		SessionUser:   cfg.PasscodeAccountName(),
 		Archive:       apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, staticState{cfg}.resolve),
+		Complete:      completeSvc,
 	})
 	if !srv.Configured() {
 		return fmt.Errorf("no auth material configured " +

@@ -38,6 +38,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/ozmos343/bownser/go/internal/complete"
 	"github.com/ozmos343/bownser/go/internal/sentledger"
 	"net"
 	"net/http"
@@ -150,6 +151,8 @@ type Options struct {
 	KnownUsers    []string
 	// f33 sent-ledger query backend; nil = 503.
 	Ledger SentLedger
+	// f34 typing autocomplete; nil = /complete answers empty.
+	Complete *complete.Service
 	// ReplaySize bounds the resume ring (zero = 1000).
 	ReplaySize int
 	// ConnBuffer bounds per-connection outbound queue; full =
@@ -237,6 +240,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /part", s.authed(s.handleJoinPart("part")))
 	mux.HandleFunc("POST /user-state", s.authed(s.handleUserState))
 	mux.HandleFunc("GET /sent-ledger", s.authed(s.handleSentLedger))
+	mux.HandleFunc("POST /complete", s.authed(s.handleComplete))
+	mux.HandleFunc("GET /complete/prefs", s.authed(s.handleCompletePrefs))
+	mux.HandleFunc("POST /complete/prefs", s.authed(s.handleCompletePrefs))
 	mux.HandleFunc("GET /ws", s.authed(s.handleWS))
 	// everything else: auth first, then 404 (no route oracle).
 	mux.HandleFunc("/", s.authed(func(w http.ResponseWriter, r *http.Request) {
@@ -882,6 +888,9 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 		limit, key := s.opts.GeneralLimitPerMinute, "g:"+ip
 		if r.URL.Path == "/auth" {
 			limit, key = s.opts.AuthLimitPerMinute, "a:"+ip
+		}
+		if r.URL.Path == "/complete" {
+			limit, key = 900, "c:"+ip
 		}
 		if ok, retry := s.limiter.allow(key, limit); !ok {
 			w.Header().Set("Retry-After", itoa(int64(retry)))

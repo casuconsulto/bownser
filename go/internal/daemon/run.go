@@ -37,7 +37,7 @@ func (d *Daemon) Start() {
 		}
 		sess.startSessionLocked(ctx)
 	}
-	loops := 3 // flush, heartbeat, retry
+	loops := 4 // flush, heartbeat, retry, complete refresh
 	if d.cfg.HolderSocket != "" {
 		d.wg.Add(1) // holder link, counted here not in loops
 		go func() { defer d.wg.Done(); d.holderLoop(ctx) }()
@@ -61,6 +61,7 @@ func (d *Daemon) Start() {
 	}
 	go func() { defer d.wg.Done(); d.heartbeatLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.retryLoop(ctx) }()
+	go func() { defer d.wg.Done(); d.completeLoop(ctx) }()
 	d.logf("All daemon tasks started. Running.")
 }
 
