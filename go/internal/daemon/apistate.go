@@ -34,8 +34,8 @@ func (d *Daemon) StatusFor(user string) apiserver.Status {
 			User:      sess.userName(),
 			Server:    sess.serverLabel(),
 			Nick:      sess.client.Nick(),
-			Connected: sess.enabled && sess.connectedFn != nil && sess.connectedFn(),
-			Enabled:   sess.enabled,
+			Connected: sess.enabled() && sess.connectedFn != nil && sess.connectedFn(),
+			Enabled:   sess.enabled(),
 		})
 		if mine == nil && sess.userName() == user {
 			mine = sess
@@ -47,7 +47,7 @@ func (d *Daemon) StatusFor(user string) apiserver.Status {
 	return apiserver.Status{
 		Nick:      mine.client.Nick(),
 		Server:    mine.serverLabel(),
-		Connected: mine.enabled && mine.connectedFn != nil && mine.connectedFn(),
+		Connected: mine.enabled() && mine.connectedFn != nil && mine.connectedFn(),
 		Version:   root.opts.Version,
 		User:      user,
 		Servers:   servers,

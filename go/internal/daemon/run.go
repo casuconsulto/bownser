@@ -17,15 +17,11 @@ func (d *Daemon) Start() {
 	d.running = true
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
+	d.runCtx = ctx
 	d.runningMu.Unlock()
 
 	d.logf("Starting IRC Bouncer Daemon...")
 	d.sendQueue.Start()
-	for _, child := range d.children {
-		if child.enabled {
-			child.sendQueue.Start()
-		}
-	}
 	if d.drive != nil {
 		d.drive.Start()
 	}
@@ -36,16 +32,12 @@ func (d *Daemon) Start() {
 	d.wg.Add(5)
 	go func() { defer d.wg.Done(); d.supervisorLoop(ctx) }()
 	for _, child := range d.children {
-		if !child.enabled {
+		if !child.enabled() {
 			d.logf("user %s@%s disabled by config; supervisor not started",
 				child.userName(), child.serverLabel())
 			continue
 		}
-		d.wg.Add(1)
-		go func(child *Daemon) {
-			defer d.wg.Done()
-			child.supervisorLoop(ctx)
-		}(child)
+		child.startChildLocked(ctx)
 	}
 	go func() { defer d.wg.Done(); d.flushLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.outboxLoop(ctx) }()
@@ -87,9 +79,7 @@ func (d *Daemon) Stop() {
 
 	d.sendQueue.Stop()
 	for _, child := range d.children {
-		if child.enabled {
-			child.sendQueue.Stop()
-		}
+		child.stopChildLocked()
 		child.burst.FlushAll()
 	}
 	d.burst.FlushAll()
@@ -105,11 +95,6 @@ func (d *Daemon) Stop() {
 		d.outboxStore.Close()
 	}
 	d.client.Disconnect()
-	for _, child := range d.children {
-		if child.enabled {
-			child.client.Disconnect()
-		}
-	}
 	d.logf("IRC Bouncer Daemon stopped cleanly.")
 }
 
@@ -131,6 +116,9 @@ func (d *Daemon) supervisorLoop(ctx context.Context) {
 	supervisor := &irc.Supervisor{
 		OnAttemptStart: d.onAttemptStart,
 		Logf:           d.logf,
+		// f28: strict-identity fatal (433/sasl) stops retrying
+		// until oz re-enables the user; primary never sets it.
+		Fatal: d.client.Fatal,
 	}
 	supervisor.Run(ctx, func(ctx context.Context) error {
 		d.logf("Connecting to IRC %s:%d...", d.cfg.IRCServer, d.cfg.IRCPort)

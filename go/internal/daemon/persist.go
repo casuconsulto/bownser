@@ -154,7 +154,7 @@ func (d *Daemon) dispatch(item outboxstore.Item) {
 			user, item.Server, item.ID)
 		return
 	}
-	if !sess.enabled {
+	if !sess.enabled() {
 		return // disabled user: stays journaled until f28 enables
 	}
 	sess.dispatchLocal(item)
@@ -243,7 +243,7 @@ func (d *Daemon) retryLoop(ctx context.Context) {
 					user = d.primaryUser()
 				}
 				sess := d.sessionFor(user, item.Server)
-				if sess == nil || !sess.enabled ||
+				if sess == nil || !sess.enabled() ||
 					sess.connectedFn == nil || !sess.connectedFn() {
 					continue
 				}

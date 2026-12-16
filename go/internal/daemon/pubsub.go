@@ -104,7 +104,7 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 	if user != "machine" && user != sess.userName() {
 		return errForbiddenConversation
 	}
-	if !sess.enabled {
+	if !sess.enabled() {
 		return fmt.Errorf("user %s is disabled", sess.userName())
 	}
 	clientID := cmd.ClientID

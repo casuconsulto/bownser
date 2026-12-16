@@ -154,6 +154,11 @@ func (q *Queue) Start() {
 		return
 	}
 	q.running = true
+	// f29: restartable across kill-switch cycles. Stop waits for
+	// the old worker, so recreating the channels here cannot race
+	// it; a fresh done/stopped pair is what makes cycle two work.
+	q.done = make(chan struct{})
+	q.stopped = make(chan struct{})
 	q.mu.Unlock()
 	go q.worker()
 	q.logf("SendQueue started with delay %.2fs", q.opts.Delay.Seconds())

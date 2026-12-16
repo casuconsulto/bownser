@@ -48,6 +48,10 @@ func (b *Backoff) Wait(uptime time.Duration) time.Duration {
 // OnAttemptStart hook, run before every attempt including the first.
 type Supervisor struct {
 	OnAttemptStart func()
+	// Fatal (f28 strict identity): non-empty after an attempt =
+	// stop retrying, log the reason. re-enabling the user
+	// starts a fresh supervisor.
+	Fatal func() string
 	Rand           func() float64
 	// Sleep waits d or until ctx ends; returns false if ctx ended.
 	// nil = real timer. injectable for tests.
@@ -92,6 +96,12 @@ func (s *Supervisor) Run(ctx context.Context, attempt func(ctx context.Context) 
 		}
 		if ctx.Err() != nil {
 			return
+		}
+		if s.Fatal != nil {
+			if reason := s.Fatal(); reason != "" {
+				logf("IRC supervisor stopping (fatal): %s", reason)
+				return
+			}
 		}
 		wait := backoff.Wait(now().Sub(start))
 		logf("Reconnecting to IRC in %.2f seconds...", wait.Seconds())

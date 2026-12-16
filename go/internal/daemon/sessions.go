@@ -105,7 +105,7 @@ func (d *Daemon) buildChildren() {
 	}
 	for _, child := range d.children {
 		state := "enabled"
-		if !child.enabled {
+		if !child.enabled() {
 			state = "disabled by config (no connection)"
 		}
 		d.logf("user %s server %s nick %s channels %v: %s",
@@ -142,7 +142,7 @@ func (d *Daemon) newChild(user config.UserConfig, srv config.ServerConfig) *Daem
 	child := &Daemon{
 		cfg: cfg, logf: logf, opts: d.opts,
 		sessionUser: user.Name, serverName: srv.Name,
-		enabled: user.Enabled(), isChild: true, root: d,
+		isChild: true, root: d,
 		api: noopAPI{}, outbox: noopAPI{},
 		state:     channelstate.New(cfg.IRCNick),
 		bufferCap: d.bufferCap,
@@ -157,8 +157,12 @@ func (d *Daemon) newChild(user config.UserConfig, srv config.ServerConfig) *Daem
 		Nick: cfg.IRCNick, User: cfg.IRCUser, Realname: cfg.IRCRealname,
 		Channels: cfg.IRCChannels, SASLUser: cfg.IRCSASLUser,
 		SASLPass: cfg.IRCSASLPass, NickServPass: srv.NickServPass,
-		OnEvent: child.HandleEvent, Logf: logf,
+		// f28: child identities are strict — no alt nick, no
+		// unidentified join (oz primary keeps legacy behavior).
+		StrictNick: true,
+		OnEvent:    child.HandleEvent, Logf: logf,
 	})
+	child.enabledFlag.Store(user.Enabled())
 	child.connectedFn = child.client.IsConnected
 	child.burst = child.newBurst()
 	child.initSendQueue()
@@ -286,37 +290,40 @@ func parseRawPrivmsg(line string) (target, text string, ok bool) {
 
 // daemonArchive scopes history/search by conversation owner:
 // the python archive service indexes the primary namespace;
-// other users' history is their ndjson namespace, not yet
-// indexed (f28) — empty page, never oz's rows.
+// child users answer from their own ndjson namespace (f29,
+// childarchive.go) — never oz's rows, never empty-page lies.
 type daemonArchive struct {
 	root   *Daemon
 	client apiserver.Archive
 }
 
 func (a daemonArchive) History(ctx context.Context, conversation string, beforeTS float64, hasBefore bool, limit int) (apiserver.Page, error) {
-	sess, _, err := a.root.resolveConversation(conversation)
+	sess, channel, err := a.root.resolveConversation(conversation)
 	if err != nil {
 		return apiserver.Page{}, apiserver.ErrUnknownConversation
 	}
-	if sess.isChild || a.client == nil {
-		if a.client == nil && !sess.isChild {
-			return apiserver.Page{}, apiserver.ErrArchiveUnavailable
-		}
-		return apiserver.Page{Messages: nil, HasMore: false}, nil
+	if sess.isChild {
+		return sess.childHistory(channel, beforeTS, hasBefore, limit), nil
+	}
+	if a.client == nil {
+		return apiserver.Page{}, apiserver.ErrArchiveUnavailable
 	}
 	return a.client.History(ctx, conversation, beforeTS, hasBefore, limit)
 }
 
 func (a daemonArchive) Search(ctx context.Context, q, conversation string, beforeTS float64, hasBefore bool, limit int) (apiserver.Page, error) {
 	if conversation != "" {
-		sess, _, err := a.root.resolveConversation(conversation)
+		sess, channel, err := a.root.resolveConversation(conversation)
 		if err != nil {
 			return apiserver.Page{}, apiserver.ErrUnknownConversation
 		}
 		if sess.isChild {
-			return apiserver.Page{}, nil
+			return sess.childSearch(q, channel, beforeTS, hasBefore, limit), nil
 		}
 	}
+	// unscoped search is the primary archive (apiserver restricts
+	// it to primary/machine; a child user's unscoped search is
+	// refused there, never answered from oz's namespace).
 	if a.client == nil {
 		return apiserver.Page{}, apiserver.ErrArchiveUnavailable
 	}

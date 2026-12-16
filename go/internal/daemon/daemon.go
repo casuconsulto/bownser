@@ -10,6 +10,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ozmos343/bownser/go/internal/aicommand"
@@ -73,8 +74,15 @@ type Daemon struct {
 	// nil = self. children are additional sessions.
 	sessionUser string
 	serverName  string
-	enabled     bool
+	// enabledFlag (f29): kill-switch state, flipped at runtime
+	// by oz; atomic because api/status/supervisor read it
+	// concurrently with the flip.
+	enabledFlag atomic.Bool
 	isChild     bool
+	// child lifecycle (f29): per-child supervisor context +
+	// cancel, guarded by lifeMu. nil cancel = not running.
+	lifeMu      sync.Mutex
+	childCancel context.CancelFunc
 	root        *Daemon
 	children    []*Daemon
 	ledger      *sentledger.Ledger
@@ -121,6 +129,7 @@ type Daemon struct {
 	runningMu sync.Mutex
 	running   bool
 	cancel    context.CancelFunc
+	runCtx    context.Context // root ctx while running (f29 child starts)
 	wg        sync.WaitGroup
 
 	// /ai tasks (submit + poll/post, one set per command):
@@ -160,12 +169,12 @@ func New(opts Options) *Daemon {
 		cfg:       cfg,
 		logf:      logf,
 		opts:      opts,
-		enabled:   true,
 		state:     channelstate.New(cfg.IRCNick),
 		bufferCap: cfg.MaxIngestBufferSize,
 		lastAct:   time.Now(),
 		inFlight:  map[string]bool{},
 	}
+	d.enabledFlag.Store(true) // primary always enabled
 	if d.bufferCap <= 0 {
 		// python deque(maxlen=0) drops everything; a zero/negative
 		// config value is an operator error, not a mode. keep the
@@ -218,6 +227,7 @@ func New(opts Options) *Daemon {
 		TrustProxy:      cfg.APITrustProxy,
 		State:           d,
 		OnCommand:       d.handlePubsubCommand,
+		OnUserState:     d.SetUserEnabled,
 		InitialMarkRead: d.initialMarkRead(),
 		OnMarkRead:      d.handleMarkRead,
 		// f23: nil when ARCHIVE_TOKEN unset (503, labeled);
