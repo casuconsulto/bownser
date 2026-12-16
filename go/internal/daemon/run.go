@@ -38,6 +38,11 @@ func (d *Daemon) Start() {
 		sess.startSessionLocked(ctx)
 	}
 	loops := 3 // flush, heartbeat, retry
+	if d.cfg.HolderSocket != "" {
+		d.wg.Add(1) // holder link, counted here not in loops
+		go func() { defer d.wg.Done(); d.holderLoop(ctx) }()
+		d.logf("split mode: brain attached to holder socket %s (no irc sockets here)", d.cfg.HolderSocket)
+	}
 	kvOutbox := !d.cfg.KVOutboxDisabled && d.anyKVBridge()
 	if kvOutbox {
 		loops++
@@ -100,6 +105,7 @@ func (d *Daemon) Stop() {
 	d.runningMu.Unlock()
 
 	d.logf("Graceful shutdown initiated...")
+	d.brainStopping.Store(true)
 	if cancel != nil {
 		cancel()
 	}

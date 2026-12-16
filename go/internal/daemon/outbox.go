@@ -33,9 +33,13 @@ func nextOutboxInterval(now, lastActivity, idleInterval, fastInterval float64) f
 }
 
 func (d *Daemon) initSendQueue() {
+	delay := time.Duration(d.cfg.IRCSendDelayMS) * time.Millisecond
+	if d.cfg.HolderSocket != "" {
+		delay = 0 // pacing is holder-side in split mode
+	}
 	d.sendQueue = sendqueue.New(sendqueue.Options{
 		Send:   d.client.SendRaw,
-		Delay:  time.Duration(d.cfg.IRCSendDelayMS) * time.Millisecond,
+		Delay:  delay,
 		OnAck:  d.handleAck,
 		OnFail: d.handleSendFail,
 		OnEcho: d.handleOutboundEcho,

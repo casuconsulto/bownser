@@ -20,6 +20,7 @@ import (
 	"github.com/ozmos343/bownser/go/internal/burst"
 	"github.com/ozmos343/bownser/go/internal/channelstate"
 	"github.com/ozmos343/bownser/go/internal/config"
+	"github.com/ozmos343/bownser/go/internal/holder"
 	"github.com/ozmos343/bownser/go/internal/irc"
 	"github.com/ozmos343/bownser/go/internal/outboxstore"
 	"github.com/ozmos343/bownser/go/internal/sendqueue"
@@ -91,7 +92,7 @@ type Daemon struct {
 	// persistent outbox journal; nil = disabled/unavailable
 	// (in-memory behavior, logged at startup)
 	outboxStore *outboxstore.Store
-	client      *irc.Client
+	client      transport
 	state       *channelstate.State
 	burst       *burst.Manager
 	sendQueue   *sendqueue.Queue
@@ -120,6 +121,15 @@ type Daemon struct {
 	cmdMu      sync.Mutex
 	whoisWaits map[string]whoisWait
 	awayWait   whoisWait
+
+	// split mode (holder/brain): coordinator link + ack state
+	holderMu      sync.Mutex
+	link          *holder.Link
+	acked         map[string]uint64
+	holderBootID  string
+	sendSeq       uint64
+	brainStopping atomic.Bool
+	namesPending  map[string]bool
 
 	runningMu sync.Mutex
 	running   bool
@@ -304,21 +314,27 @@ func (d *Daemon) initSession(opts Options) {
 		d.api = noopAPI{}
 		d.outbox = noopAPI{}
 	}
-	d.client = irc.NewClient(irc.ClientConfig{
-		Server:       cfg.IRCServer,
-		Port:         cfg.IRCPort,
-		TLS:          cfg.IRCTLS,
-		Nick:         cfg.IRCNick,
-		User:         cfg.IRCUser,
-		Realname:     cfg.IRCRealname,
-		Channels:     cfg.IRCChannels,
-		SASLUser:     cfg.IRCSASLUser,
-		SASLPass:     cfg.IRCSASLPass,
-		NickServPass: d.serverCfg.NickServPass,
-		StrictNick:   d.serverCfg.StrictNickEnabled(),
-		OnEvent:      d.HandleEvent,
-		Logf:         d.logf,
-	})
+	if cfg.HolderSocket != "" {
+		// split mode: holder owns the socket; this session is
+		// a remote view. pacing is holder-side.
+		d.client = &remoteTransport{sess: d, nick: cfg.IRCNick}
+	} else {
+		d.client = irc.NewClient(irc.ClientConfig{
+			Server:       cfg.IRCServer,
+			Port:         cfg.IRCPort,
+			TLS:          cfg.IRCTLS,
+			Nick:         cfg.IRCNick,
+			User:         cfg.IRCUser,
+			Realname:     cfg.IRCRealname,
+			Channels:     cfg.IRCChannels,
+			SASLUser:     cfg.IRCSASLUser,
+			SASLPass:     cfg.IRCSASLPass,
+			NickServPass: d.serverCfg.NickServPass,
+			StrictNick:   d.serverCfg.StrictNickEnabled(),
+			OnEvent:      d.HandleEvent,
+			Logf:         d.logf,
+		})
+	}
 	d.connectedFn = d.client.IsConnected
 	d.burst = d.newBurst()
 	d.initSendQueue()

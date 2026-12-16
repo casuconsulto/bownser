@@ -24,6 +24,7 @@ import (
 
 	"github.com/ozmos343/bownser/go/internal/config"
 	"github.com/ozmos343/bownser/go/internal/daemon"
+	"github.com/ozmos343/bownser/go/internal/holder"
 )
 
 // version is stamped at build time via -ldflags -X main.version=...
@@ -92,13 +93,18 @@ func main() {
 			fmt.Fprintln(os.Stderr, "bownser:", err)
 			os.Exit(1)
 		}
+	case "holder":
+		if err := runHolder(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bownser:", err)
+			os.Exit(1)
+		}
 	case "run":
 		if err := runDaemon(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "bownser:", err)
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "bownser: unknown subcommand %q (want run|api|version)\n", args[0])
+		fmt.Fprintf(os.Stderr, "bownser: unknown subcommand %q (want run|holder|api|version)\n", args[0])
 		os.Exit(2)
 	}
 }
@@ -191,4 +197,35 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// runHolder is the connection-holder process: owns irc
+// sockets, serves the brain over BOWNSER_HOLDER_SOCKET.
+// brain restarts do not drop irc presence.
+func runHolder(args []string) error {
+	fs := flag.NewFlagSet("holder", flag.ContinueOnError)
+	envFile := fs.String("env-file", envOr("ENV_FILE", ".env"), "path to .env configuration file")
+	fs.StringVar(envFile, "e", *envFile, "path to .env configuration file")
+	socket := fs.String("socket", "", "holder unix socket (overrides BOWNSER_HOLDER_SOCKET)")
+	logFile := fs.String("log-file", "logs/bouncer-holder.log", "path to holder log file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg := config.FromEnv(*envFile, nil)
+	if *socket != "" {
+		cfg.HolderSocket = *socket
+	}
+	if cfg.HolderSocket == "" {
+		return fmt.Errorf("BOWNSER_HOLDER_SOCKET not set")
+	}
+	closeLog, err := setupLogging(false, *logFile, os.Stderr)
+	if err != nil {
+		return err
+	}
+	defer closeLog()
+	logInfof("bownser holder %s socket=%s accounts=%d", versionString(), cfg.HolderSocket, len(cfg.Accounts()))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	h := holder.New(cfg, versionString(), logInfof)
+	return h.Serve(ctx, cfg.HolderSocket)
 }

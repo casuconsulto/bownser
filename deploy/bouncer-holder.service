@@ -1,0 +1,27 @@
+# bownser connection holder — owns irc sockets so brain restarts
+# do not drop presence (go/SESSIONS.md). stable half: restart
+# rarely, deliberately. install alongside bouncer-brain.service;
+# single-process bouncer-go.service stays the rollback shape —
+# never run both shapes at once (same nicks).
+# layout: /srv/projects/bownser, user ubuntu. reads .env itself.
+# requires BOWNSER_HOLDER_SOCKET in .env (e.g. /srv/projects/bownser/run/holder.sock).
+[Unit]
+Description=IRC bouncer connection holder (bownser, go)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/srv/projects/bownser
+ExecStart=/srv/projects/bownser/bownser holder
+Restart=always
+RestartSec=5
+MemoryHigh=32M
+MemoryMax=64M
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

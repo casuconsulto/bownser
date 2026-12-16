@@ -1,0 +1,23 @@
+# bownser brain — api/ws/state/archive, no irc sockets.
+# restart this unit to deploy; holder keeps irc presence.
+# requires BOWNSER_HOLDER_SOCKET in .env, same value as holder.
+[Unit]
+Description=IRC bouncer brain (bownser, go)
+After=network-online.target bouncer-holder.service
+Wants=network-online.target bouncer-holder.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/srv/projects/bownser
+ExecStart=/srv/projects/bownser/bownser run
+Restart=always
+RestartSec=5
+MemoryHigh=48M
+MemoryMax=80M
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

@@ -39,6 +39,11 @@ type ClientConfig struct {
 	// primary (oz) keeps legacy alt-nick/continue behavior.
 	StrictNick bool
 	OnEvent    func(*Event) error
+	// OnRawLine, when set, receives every inbound line as
+	// received (cap/sasl/ping included) before handling.
+	// holder mode forwards these to the brain; it must not
+	// block the read loop.
+	OnRawLine func(string)
 	// Logf receives the python logger's lines ("IRC >> ...",
 	// "IRC << ...", registration notes). nil = std log.
 	Logf func(format string, args ...any)
@@ -266,7 +271,12 @@ func (c *Client) ReadLoop(ctx context.Context) {
 	defer stop()
 	for {
 		lineBytes, err := reader.ReadBytes('\n')
-		if len(lineBytes) > 0 {
+		// partial tail at eof is discarded, never dispatched;
+		// overlong lines are truncated to a sane cap.
+		if err == nil && len(lineBytes) > 0 {
+			if len(lineBytes) > 8192 {
+				lineBytes = lineBytes[:8192]
+			}
 			line := strings.TrimRight(decodeLine(lineBytes), "\r\n")
 			if line != "" {
 				c.logf("IRC << %s", line)
@@ -285,6 +295,9 @@ func (c *Client) ReadLoop(ctx context.Context) {
 
 // handleLine mirrors _handle_line, branch for branch.
 func (c *Client) handleLine(line string) {
+	if c.cfg.OnRawLine != nil {
+		c.cfg.OnRawLine(line)
+	}
 	// 1. automatic ping/pong
 	if strings.HasPrefix(line, "PING") {
 		token := ""
