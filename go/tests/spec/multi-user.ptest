@@ -1,0 +1,83 @@
+# f27 user model intake (phase 4, oz dec 14 2026; gate dec 16)
+# f25 folded in: supervisor keyed (user, server), conversation ids
+# final shape irc:<user>:<server>:<channel> once. oz user one
+# (legacy env config migrated, #tcpdirect + existing channels),
+# tacitus user two config prepared disabled-by-config this gate
+# (f28 brings the connection; no #tcpdirect/#casuconsulto join as
+# tacitus here). credentials in a 600-perm users file on the box,
+# outside git.
+
+feature f27 multi-user model
+  case per-user per-server config
+    given BOWNSER_USERS_FILE json, 0600
+    when daemon loads
+    then each user has servers[] {name, host, port, tls, nick,
+         user, realname, sasl_user, sasl_pass, nickserv_pass,
+         channels} and an optional per-user api token
+    given users file with group/other perms
+    then refused loudly, legacy oz config still runs (fail closed
+         for the credentialed users, never silently world-readable)
+    given no users file
+    then oz alone from legacy env, exactly as before
+
+  case conversation ids final shape + alias
+    given oz on ircd.chat #tcpdirect
+    then id is irc:oz:ircd.chat:#tcpdirect everywhere published
+         (conversations, events, users, mark_read, recent)
+    given a client sends the pre-f27 id irc:ircd.chat:#tcpdirect
+    then it resolves to oz's conversation (alias), no migration
+         loss for hardchats ui / archive / journal / read markers
+    given stored read markers under pre-f27 ids
+    then they load under the final id for oz
+    given ui-conversations list (channel names) + archive ndjson
+    then unchanged on disk; history/search still resolve
+
+  case supervisor keyed (user, server), isolation
+    given oz + a second enabled user on the same server
+    then independent clients, channel state, send queues,
+         recent rings, ui lists, archive namespaces, read markers
+    given one user's connection drops / reconnect-storms
+    then the other user's socket, queue, and publishes never stall
+    given a user disabled by config
+    then no connection attempt, sends to that user refused,
+         status reports enabled=false connected=false
+
+  case outbox routing by namespace
+    given a ws/api send to irc:tacitus:ircd.chat:#hardchats-test
+         from tacitus's token
+    then journaled with user+server, dispatched on tacitus's
+         connection only, acked as send_state to tacitus only
+    given a kv outbox item (rollback path)
+    then routed to oz (kv is oz's transport), unchanged semantics
+    given pending journal items from before f27 (no user field)
+    then they replay as oz on the primary server
+
+  case auth scoping
+    given oz passcode session token
+    then acting user oz (token carries user; pre-f27 tokens with
+         no user claim still act as oz)
+    given oz session, send/read/mark-read on a tacitus conversation
+    then refused; oz cannot send as tacitus via ws or api
+    given tacitus per-user token
+    then reads/sends only tacitus conversations; oz conversations,
+         recent, users, history, search refused (mention-context
+         grant is f31, later)
+    given machine bearer
+    then unchanged: any conversation (operator tooling)
+    given ws subscribe as tacitus
+    then only tacitus events/users/mark_read/send_state delivered;
+         hello conversations + markers are tacitus's own
+
+  case per-server status
+    given GET /status as oz
+    then servers[] lists every (user, server): nick, connected,
+         enabled; top-level nick/server/connected stay oz's
+    given GET /status as tacitus
+    then only tacitus's servers listed
+
+  case archive + markers per user
+    given tacitus inbound traffic
+    then ndjson under logs/users/tacitus/<server>/, never in oz's
+         archive namespace; oz's logs/irc-*.ndjson unchanged
+    given mark_read as tacitus
+    then journaled under tacitus; oz hello never carries it

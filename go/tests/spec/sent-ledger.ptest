@@ -1,0 +1,39 @@
+# f33 sent-ledger intake (oz dec 16 2026 ~02:49 cst; next
+# f-number after f32, built with f27). append-only per-user
+# hash-chained record of legitimate sends at the outbox ack seam.
+
+feature f33 sent-ledger
+  case send writes ledger
+    given a ws message send that reaches the wire
+    then one ledger record: user, server, channel/target, text,
+         sha256 text hash, ts, source=ws, outbox id, prev+record
+         hash chained to the previous record for that user
+    given a kv outbox send / api send / slash-command send
+         (/msg /me /notice, /np + /ai derived lines)
+    then source=kv / api / command respectively, same seam
+    given a control line (mode/kick/join/whois/away) or a send
+         that fails on the wire
+    then no ledger record (nothing was said)
+    given a multiline send
+    then one record carrying the full text as submitted
+
+  case chain integrity
+    given records r1..rn for a user
+    when any record's text/ts/channel is tampered on disk
+    then chain verification fails at that record
+    given rotation by size
+    then the first record of the new file chains to the last
+         record of the rotated file; verification spans files
+    then files are 0600, directory 0700, nothing compacted away
+
+  case query endpoint
+    given GET /sent-ledger?user=&channel=&text=&since=&until=
+         as oz for oz, or oz for tacitus (read-only, f31 shape),
+         or tacitus for tacitus, or machine for any
+    then {match: bool, record?} on exact text + channel + window
+    given text never sent / wrong channel / outside window
+    then match=false, no record
+    given tacitus token querying oz's ledger
+    then refused (per-user isolation)
+    given a broken chain
+    then the endpoint reports the break instead of answering

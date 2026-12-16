@@ -471,6 +471,32 @@ multiple users in bownser is the general shape, tacitus is user two.
   stays oz's; tacitus view is a deliberate switch. tacitus likewise
   sees oz's conversations only where oz grants (mention context),
   not by default.
+- f33 sent-ledger (oz, dec 16 2026 ~02:49 cst; next f-number
+  after f32, built with f27): append-only, per-user, hash-chained
+  record of every legitimate message send, written at the outbox
+  ack seam (wire send succeeded, before transport ack) so every
+  send path inherits it: hardchats ws, kv outbox rollback, api
+  send, slash-command-generated sends (/msg /me /notice, /np and
+  /ai derived lines), the future /ai mention shim (f30), and the
+  tacitus drive api (f29). record: user, server, channel/target,
+  text + sha256 text hash, timestamp, source
+  (ws|kv|api|ui|command), outbox id, prev-hash + record hash
+  (chain). message sends only (privmsg/action/notice, plus a
+  /quote raw line that is a privmsg/notice): protocol control
+  lines (mode/kick/join/part/whois/away) are not things said and
+  do not enter the ledger. query endpoint on the f20 api,
+  auth-scoped per user (oz queries oz, and tacitus read-only in
+  the f31 shape; tacitus queries own; machine queries any):
+  exact text + channel + time window -> match/no-match + the
+  record. purpose: "did i actually say that, exactly, then" is
+  answerable from our own record, not from channel memory.
+  retention: no compaction, no deletion; rotation by size with
+  chain continuity across files; files 0600, directory 0700,
+  outside git. a tampered record breaks chain verification and
+  the query endpoint says so instead of answering from a broken
+  chain. ledger write failure at the ack seam logs loudly and
+  does not wedge the send (a wedged ack resends duplicates; a
+  missing ledger record is named in the log, never silent).
 - conduct rules (oz to ratify at build, tacitus defaults proposed):
   tacitus speaks when named/mentioned or in dm, not unprompted in
   channel; privacy boundary identical to everywhere (oz's recovery/
@@ -523,7 +549,8 @@ design); federation in phase 3's first slice; touching tcpbot
    hardchats migration with kv parity check. proof: hardchats
    send/receive/users/art over the bus, queue survives a daemon
    restart mid-send, unauthenticated requests refused.
-5.6. **multi-user + tacitus identity** (f27-f31, phase 4; f25
+5.6. **multi-user + tacitus identity** (f27-f31 + f33 sent-
+   ledger, phase 4; f25
    folded into f27). user model + (user, server) supervisor, ids
    in final shape once, tacitus nick/presence, drive api + mcp,
    mention monitoring, `/ai` retirement/shim, oz read-only view.
