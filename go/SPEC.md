@@ -443,6 +443,13 @@ multiple users in bownser is the general shape, tacitus is user two.
   tacitus — no `-- tacitus` tag on his own connection; the tag rule
   survives only for sends through oz's nick. oz's nick sends remain
   oz-approved exact text, unchanged.
+  built + deployed dec 16 2026 ~03:47 cst (oz "do the things",
+  nickserv pre-registered by oz; record in go/API.md): staged
+  #hardchats-test first (sasl 903, +r, one explicit agent line,
+  part/rejoin), then #tcpdirect + #casuconsulto silent. child
+  identities are strict: 433/sasl failure disconnects and stops
+  the supervisor — no alt nick, no ghosting, no unidentified
+  join (primary keeps legacy behavior).
 - f29 tacitus drive api + mcp connector: tacitus drives his identity
   programmatically — api endpoints on the f20 api (send, join/part,
   history, search, status) scoped to tacitus's user, authenticated
@@ -450,6 +457,13 @@ multiple users in bownser is the general shape, tacitus is user two.
   or standalone, decided at build) so any tacitus session/agent can
   operate it. rate limits + flood pacing per user; kill switch oz
   holds (disable tacitus user = connection drops, config retained).
+  built + deployed dec 16 2026 ~03:47 cst (record in go/API.md):
+  join/part rest endpoints + channel persistence, child
+  history/search from the ndjson namespace, per-user caps
+  (send 60/min, control 20/min across api+ws), kill switch
+  POST /user-state (oz/machine only; config-flip + restart is
+  the fallback), casu-mcp module decided over standalone
+  (mcp.casuconsulto.click/tacitus, no kill-switch tool there).
 - f30 mention monitoring, `/ai` retirement: tacitus watches his own
   inbound via polling script / handler chat (bidipoqo handler
   reconciliation pattern: standing handler, re-arm verified, spool
@@ -506,7 +520,8 @@ multiple users in bownser is the general shape, tacitus is user two.
   chain. ledger write failure at the ack seam logs loudly and
   does not wedge the send (a wedged ack resends duplicates; a
   missing ledger record is named in the log, never silent).
-- conduct rules (oz to ratify at build, tacitus defaults proposed):
+- conduct rules (defaults in code/docs at f29 build, dec 16 2026;
+  oz ratification still welcome):
   tacitus speaks when named/mentioned or in dm, not unprompted in
   channel; privacy boundary identical to everywhere (oz's recovery/
   health/other people's business never leaves the room, whoever asks

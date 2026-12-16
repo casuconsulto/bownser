@@ -341,3 +341,82 @@ read the journal/ledger/users state).
 oz eyeball owed: hardchats logged-in render on final-shape
 ids, send/receive #tcpdirect, unread badges after marker
 migration, ?transport=kv still works.
+
+## f28 tacitus identity + f29 drive api/mcp/kill switch (built +
+## DEPLOYED dec 16 2026 ~03:47 cst, oz "do the things")
+
+audit first: send/history/search/status already existed
+f23/f27-scoped. gaps closed here: join/part were ws-only, child
+history/search returned empty pages, no per-user caps, no kill
+switch, no mcp surface.
+
+- `POST /bownser/join` + `POST /bownser/part`
+  {conversation, reason?}: user-scoped like /send (machine
+  excepted), source=api through the same journal/control seam.
+  join/part update the session channel set and persist it to
+  the users file (child sessions; primary stays env-configured)
+  so reconnects + kill-switch re-enables rejoin exactly the
+  persisted set.
+- child history/search: answered from the child's ndjson
+  namespace (logs/users/<user>/<server>/irc-*.ndjson, bounded
+  newest-first scan 32MiB, rows raw, history ascending paged
+  by before_ts, search substring text+nick newest-first).
+  unscoped search stays primary-archive only (apiserver already
+  refuses it for child users).
+- per-user flood caps across api + ws publishes: send 60/min,
+  control 20/min per acting user (machine capped as itself),
+  429 {error, retry_after_sec} + Retry-After. send-queue 700ms
+  line pacing stays the wire floor.
+- kill switch `POST /bownser/user-state` {user, enabled}:
+  oz session or machine only (403 otherwise, tacitus cannot
+  flip himself), primary refused, unknown user 404, enabled
+  must be explicit. persistence first (users.json fresh-read,
+  atomic temp+rename, 0600, config retained), then runtime:
+  disable cancels the child supervisor + drops the connection
+  (send queue stops, journaled items redeliver on re-enable);
+  enable starts a fresh supervisor rejoining persisted
+  channels. fallback oz holds without the api: flip enabled
+  in users.json + restart bouncer-go.
+- strict identity (f28): child clients never alt-nick on 433
+  and never continue unidentified on sasl failure — disconnect
+  with a fatal reason, supervisor stops retrying until
+  re-enable. oz primary keeps legacy alt-nick/continue.
+- conduct defaults in code/docs: speaks when mentioned/dm not
+  unprompted, explicit agent, privacy boundary, no relaying
+  oz's private context, flood caps, oz mute/kill. no
+  `-- tacitus` tag on his own nick.
+
+mcp surface decided at build: casu-mcp module over standalone
+(chassis already owns oauth + per-property endpoints).
+`POST mcp.casuconsulto.click/tacitus`, tools tacitus_status/
+channels/history/search/send/join/part, upstream this api with
+TACITUS_BOWNSER_TOKEN in the ec2 casu-mcp env (0600; twin =
+api_token in cloudzy users.json, installed blind box-to-box).
+deliberately no enable/disable tool in mcp: oz holds the switch
+on the bownser api directly. helper
+~/workspace/custom-connectors/custom.casu-mcp/bin/tacitus.py.
+casu-mcp 3336678 deployed ec2 dec 16.
+
+deployed: daemon 0305631 (rollback
+bownser.bak-86ca127-pre-f28f29 + users.json.bak-pre-f28f29),
+box source ff 5d7f913 -> 0305631, one restart (oz rejoined
+#tcpdirect, sasl + nickserv +r), NRestarts=0. tacitus channels
+staged to #hardchats-test only in users.json before restart,
+enabled via kill switch (oz session): sasl 900/903 logged in
+as tacitus, MODE +r, joined test only; one explicit agent
+self-id line there (ledger seq 1 source=api chain_ok);
+part/rejoin clean via /part + /join; then /join #tcpdirect +
+#casuconsulto silent, no sends in either (#casuconsulto
+tacitus alone at proof time). oz unaffected: #tcpdirect users
+44 -> 45. kill switch proven end-to-end: disable -> status
+tacitus connected=false enabled=false, oz's #tcpdirect list
+45 -> 44; enable -> sasl/+r again, rejoined all three silent,
+final state enabled + present in all three. mcp proof:
+list-tools 7, tacitus_status connected, tacitus_send to
+#hardchats-test only (explicit agent line), ledger seq 2
+source=api chain_ok. public api unauthed 401 on
+status/join/part/user-state, tacitus token status 200 via
+api.casuconsulto.click, hardchats kv api 401 unauth, rss
+~14.1mib ps / ~7.2mb cgroup both users connected.
+oz eyeball owed: tacitus in #tcpdirect/#casuconsulto user
+lists.
