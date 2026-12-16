@@ -104,7 +104,7 @@ func TestF27ConversationIDsAndAlias(t *testing.T) {
 		t.Fatalf("oz conversations: %+v", ozConvs)
 	}
 	tacConvs := d.ConversationsFor("tacitus")
-	if len(tacConvs) != 1 || tacConvs[0].User != "tacitus" {
+	if len(tacConvs) != 1 || tacConvs[0].User != "tacitus" || !tacConvs[0].UI {
 		t.Fatalf("tacitus conversations: %+v", tacConvs)
 	}
 	// status servers: oz sees both, tacitus only own, disabled shown

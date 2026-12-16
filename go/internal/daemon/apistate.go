@@ -92,6 +92,15 @@ func (d *Daemon) sessionConversations() []apiserver.Conversation {
 	for _, ch := range d.uiConvList() {
 		ui[ch] = true
 	}
+	if d.isChild {
+		// f31: a child session's configured channels are its
+		// presence set; oz's read-only view lists them even if
+		// the child's ui-list file predates a join. (oz's own
+		// daemon-only channels stay hidden, dec 7 ruling.)
+		for _, ch := range d.cfg.IRCChannels {
+			ui[ch] = true
+		}
+	}
 	add := func(channel string, users int) {
 		if seen[channel] {
 			return
