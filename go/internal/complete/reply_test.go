@@ -109,6 +109,7 @@ func TestReplyPromptContextRetrievalAndWholeReply(t *testing.T) {
 		"bob: what was wrong with it in the end",
 		"filter resonance is the trick",
 		"synth patches and filters",
+		"do not repeat an example verbatim",
 	} {
 		if !strings.Contains(fm.got, want) {
 			t.Fatalf("reply prompt missing %q:\n%s", want, fm.got)

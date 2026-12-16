@@ -122,7 +122,7 @@ func BuildReplyPrompt(seed, topic string, msgs []ContextMessage, hits []Hit) str
 		b.WriteString(m.Text)
 		b.WriteByte('\n')
 	}
-	b.WriteString("\noutput only the one reply message they would send next, matching the examples' casing and style. no quotes, no name prefix, no explanation.\n")
+	b.WriteString("\noutput only the one reply message they would send next, matching the examples' casing and style. write a new message for this conversation; do not repeat an example verbatim. no quotes, no name prefix, no explanation.\n")
 	if strings.TrimSpace(seed) != "" {
 		b.WriteString("the reply starts with: ")
 		b.WriteString(seed)
