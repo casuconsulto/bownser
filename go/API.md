@@ -197,3 +197,65 @@ bad limit 400, health archive count 15329 fts5, status version
 "bownser d818924", hardchats kv outbox alive (401 unauth),
 rss ~13.7mb. rollback = previous binary + restart (ARCHIVE_TOKEN
 line in .env can stay; old binary ignores it).
+
+## f24 hardchats web migration + f32 command set (built + DEPLOYED
+## dec 16 2026 ~03:20 cst, oz "do the things")
+
+ui transport: ws pubsub + granular reads; kv demoted (decision +
+evidence in SPEC f32/f24 note). rollback = ?transport=kv in the
+ui (kv polling path kept deployable, daemon ingest/outbox loops
+kept), or redeploy previous preview. token handoff:
+GET hardchats /api/bouncer/bownser-token (session cookie) ->
+{token, apiBase, wsUrl}; token in page memory only, bearer for
+reads, ws subprotocol `bownser.bearer, <token>` for the socket
+(server selects the name back, never echoes the token; token
+never in a url). cors: daemon allowlist casuconsulto.click +
+subdomains, preflight unauthed, every actual request authed
+incl ws. secret alignment incident: box BOUNCER_UI_SECRET and
+vercel's had diverged (dec 14 blind copy did not take) — vercel
+value rotated blind to the box value dec 16 (stdin pipe, never
+printed); existing ui cookies invalidated once, passcode login
+unchanged. handed-off token verified live on daemon /status.
+
+new daemon surface: GET /bownser/recent?conversation=&limit=
+(in-memory tail 200/conv, raw event shape — the open-conversation
+source kv's window used to be); conversations carry `ui` flag
+(ui list persisted logs/ui-conversations.json, seeded from kv
+list dec 16 — it was just #tcpdirect); `conversations` push
+envelope on list change; hello carries `user`. dm publish fixed
+(inbound dm conversation = sender; service notices GLOBAL/
+NICKSERV stay dropped, kv parity). control/raw lines no longer
+echo as chat rows.
+
+f32 commands (control actions; daemon also intercepts known
+slash in message text, unknown slash = chat, // = literal):
+op deop voice devoice kick ban unban mode topic invite whois
+nick msg notice me away back quote (+ join/part/close/raw).
+quote sanitized: single line, 512 cap, QUIT/SQUIT refused.
+whois/away numerics (301/305/306/311/312/313/317/318/319/401/
+671) surface as system rows in the requesting conversation,
+never ingest/archive. execution user-scoped: session = oz,
+machine bearer = machine (f27 routing shape).
+
+kv evidence dec 16: intermittent 502 "kv unavailable" under
+300ms outbox polling (17/30 polls at cadence, single requests
+fine) — rate-shaped. outbox poll now backs off on error
+(2.5s doubling to 30s). push still rides ingest fan-out; that
+plus auth/upload-token/rollback is why kv is demoted, not
+retired. retire ingest/outbox after parity in daily use + push
+gets a daemon-side home.
+
+deployed: daemon 486d643 -> f725f8f (service-notice parity) ->
+3ddadee (outbox backoff), rollback binaries bownser.bak-*
+retained on box, box source ff each time, NRestarts=0, rss
+~13.7mib. hardchats prod (api leg, force-target while switch
+dev) token hardchats-534zzydjwroabtvqulksskiuh4 verified;
+preview (ui leg, canonical-serving under switch dev) token
+hardchats-w577f36clddlwnzac4b43xynfq verified; switch untouched
+(dev). verified: ws control sequence in #hardchats-test (join/
+topic/whois system rows/away/back/quote/quote-QUIT refused/
+unknown-slash chat/op/part), cors preflight 204, recent/users/
+conversations authed 200 unauthed 401, canonical app.js carries
+new transport, jsdom suites all pass (transport 25/25).
+oz eyeball owed: logged-in render both transports, phone
+long-press/menus, uploads, themes/fonts, push still arriving.

@@ -350,6 +350,13 @@ feature numbers continue the sequence, order is build order):
   socket (never in a url); cors allowlist is casuconsulto.click
   + subdomains, auth still required on every endpoint incl ws.
 
+  built + deployed dec 16 2026 ~03:20 cst with f24 (record in
+  go/API.md): daemon 3ddadee, hardchats prod+preview tokens
+  verified, switch still dev. parity gaps named there + in the
+  gate report (whois rows invisible on kv rollback path; quit/
+  nick rows still state-only as kv had them; recent tail is
+  since-daemon-start, archive scrollback covers older).
+
 phase 2 — messenger:
 - f12 login spike: cookie session from oz-supplied file, list
   threads, receive live, send one text to a test thread, report
