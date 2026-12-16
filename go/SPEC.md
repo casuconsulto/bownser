@@ -494,6 +494,14 @@ multiple users in bownser is the general shape, tacitus is user two.
   stays oz's; tacitus view is a deliberate switch. tacitus likewise
   sees oz's conversations only where oz grants (mention context),
   not by default.
+  built + deployed dec 16 2026 ~04:10 cst (record in go/API.md):
+  api read grant primary-only (?user= on conversations/channels/
+  status, granular reads on tacitus ids; writes/mark-read still
+  403 cross-user, tacitus reading oz still 403), pubsub read
+  mirror to oz (event/users/conversations/status, envelope user
+  names owner; mark_read/send_state never mirror), hardchats
+  header view switch (default oz, composer+join hidden in
+  tacitus view, kv transport has no tacitus view).
 - f33 sent-ledger (oz, dec 16 2026 ~02:49 cst; next f-number
   after f32, built with f27): append-only, per-user, hash-chained
   record of every legitimate message send, written at the outbox

@@ -420,3 +420,95 @@ api.casuconsulto.click, hardchats kv api 401 unauth, rss
 ~14.1mib ps / ~7.2mb cgroup both users connected.
 oz eyeball owed: tacitus in #tcpdirect/#casuconsulto user
 lists.
+
+## f30 mention monitoring + /ai shim, f31 oz read-only view
+## (built + DEPLOYED dec 16 2026 ~04:10 cst, oz "do the things")
+
+watcher placement decided: vm-side, because the bidipoqo spool
++ publisher key live on the vm and f30's point is the
+bidipoqo-submit path leaving bownser. `watcher/mention_watcher.py`
+(stdlib only) subscribes wss as tacitus (own token file
+~/.config/bownser-watcher/tacitus-token 0600, installed blind
+from box users.json; https_proxy CONNECT tunnel — direct
+sockets time out at tls handshake on vm egress), resume by
+persisted last_seq, resync gap refetches /recent. declared
+handler `bownser-mention` in wake-trigger hooks/handlers.json:
+reconciler re-arms it (pidfile+cmdline, restart budget, off
+file ~/hooks/state/bownser-watcher/watcher.off). state
+~/hooks/state/bownser-watcher/state.json: seen event ids
+(dedupe), pending wakes, per-conversation context buffers,
+counters. first boot seeds from /recent without waking;
+stale (>1h) mentions counted skipped. before submit, the
+bidipoqo payload dir is scanned for the event-id marker so a
+crash after spool submit cannot double-wake (spool
+authoritative). mentions (word-boundary name in channel
+privmsg/action/notice) + dms (non-service) queue a wake;
+ordinary traffic buffers + counts, never wakes alone; the
+/ai shim notice line is explicitly ignored (one /ai, one
+wake). wake = bidipoqo submit origin `bownser-mention`
+carrying event/conversation/context/conduct; the worker
+composes tacitus's reply and returns an `irc_send` needs
+block, the handler agent sends as tacitus via casu-mcp
+tacitus_send, verification turn confirms in history. (payloads
+instructing the worker to send directly were safety-blocked
+twice; one dm payload safety-blocked once, passed on retry.
+needs shape is the proven path; block flakiness is a named
+risk for live mentions.)
+
+/ai shim (default per spec amendment): oz "/ai <prompt>" in a
+channel -> two oz privmsgs in order, "/ai is deprecated —
+mentioning tacitus instead" then "tacitus: <prompt>" (bare
+/ai -> "tacitus: ping"; in a dm the notice stays in the dm
+and the mention privmsgs tacitus directly). both ledgered
+source=command, item acks after the mention line. child
+session /ai and raw kind stay ordinary chat. aicommand
+package, daemon ai handler, and BIDIPOQO_* config deleted —
+no bidipoqo code path remains in bownser. rollout staging:
+BOWNSER_AI_SHIM_CHANNELS=#hardchats-test during proof, then
+cleared + restart: shim is daemon-global now, incl #tcpdirect
+(oz-approved behavior change, no announcement post).
+rollback = re-enable f8 from git history (aicommand +
+BIDIPOQO_* env) or set the staging list to exclude a channel.
+
+f31 read grant: primary user (oz) reads any user's
+conversations/channels/status via ?user=<user> (view_user in
+response; unknown user 404, non-primary viewing another 403)
+and granular users/history/search/recent on tacitus ids.
+writes unchanged: oz send/join/part/mark-read as tacitus 403
+(api + ws), tacitus reading oz 403 everywhere. pubsub read
+mirror: tacitus event/users/conversations/status envelopes
+also reach oz connections with envelope user = owner (clients
+filter by view); mark_read/send_state never mirror; tacitus
+connections never receive oz envelopes. child configured
+channels always list ui=true (presence set for the view).
+hardchats: header "view: oz" switch, default oz parity;
+tacitus view renders his conversations/recent/history/users/
+status live, composer + join form hidden, no badges/mark-read
+issued, search scoped to viewed conversation; kv rollback
+transport hides the switch.
+
+deployed: daemon 46d539e (rollback
+bownser.bak-0305631-pre-f30f31 + .env.bak-pre-f30f31), box
+source ff via bundle, staged shim restart then global-flip
+restart, NRestarts=0, rss ~13.9mib ps / ~10.1mb cgroup both
+users connected. hardchats preview token
+hardchats-m6tcee27kmej6e2voiukdrlpd4 + prod (force-target,
+switch still preview/dev) token
+hardchats-g25zs3v57du4bq5yda6tnyd4ei driver-verified,
+canonical app.js carries the view switch.
+proof in #hardchats-test only (oz joined for the proof,
+session-only; dm proof oz<->tacitus): ordinary line buffered
+ordinary=1 wakes=0 spool empty; oz mention -> job
+bp-20261216-100216-6e359c chain done turn 2, tacitus reply in
+channel; dm -> bp-20261216-100513-03a9a2 done, dm reply
+(first dm attempt safety-blocked, retry passed); oz /ai ->
+notice + mention lines, job bp-20261216-100704-221e29 done,
+tacitus hello back (the notice line also woke once before
+the ignore fix — duplicate chain bp-20261216-100710-d29d59
+left waiting-on-needs, test channel only). watcher re-arm:
+kill + reconcile -> new pid twice, counters unchanged, no
+duplicate wakes; daemon restart resync deduped, wakes
+unchanged. oz unaffected: #tcpdirect 46 users incl tacitus
+silent, public unauthed 401, cross-user write/read 403s live.
+oz gates: mention tacitus in #tcpdirect to prove live wake
+there; eyeball hardchats view switch logged-in (phone too).
