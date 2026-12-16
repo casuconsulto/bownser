@@ -1,0 +1,83 @@
+# f30 mention monitoring + /ai retirement shim, f31 oz read-only
+# view of tacitus (phase 4 gates 7+8, oz dec 16 2026 "do the
+# things"). f28+f29 live: tacitus present silent in
+# #hardchats-test/#tcpdirect/#casuconsulto, drive api + mcp,
+# kill switch oz-only.
+
+feature f30 mention monitoring
+  case watcher placement
+    given bidipoqo spool + publisher key live on the vm, and the
+          whole point is the bidipoqo-submit path leaves bownser
+    then the watcher is vm-side, never in the daemon/box
+    given daemon pubsub scoped to tacitus's token
+    then watcher subscribes wss as tacitus (own token file 0600
+         on the vm, outside git), resume by persisted last_seq,
+         resync gap refetches /recent per conversation
+    given the wake-trigger handler reconciliation registry
+    then watcher is a declared handler watcher (pidfile, off
+         file, restart budget): dead watcher is re-armed by the
+         reconciler, verified by kill + reconcile + new pid
+
+  case wake triggers
+    given a channel privmsg/action/notice naming tacitus as a
+          word (tacitus: / @tacitus / plain), not from tacitus
+    then exactly one bidipoqo job, origin bownser-mention,
+         carrying conversation, sender, text, buffered context,
+         and reply instructions (drive api/mcp as tacitus)
+    given a dm privmsg/action to tacitus (not a service nick)
+    then same wake, reply target is the sender's nick
+    given ordinary channel traffic, joins/parts, tacitus's own
+          echoes, or a name inside another word
+    then buffered as context + counted, never wakes alone
+    given the same event id twice (replay, resync, restart)
+    then deduped by persisted seen-id set; a crash after spool
+         submit is caught by the spool/payload marker scan
+         before any resubmit (spool authoritative)
+    given first boot with old mentions in /recent
+    then seeded seen without waking; stale (>1h) mentions on
+         later resync are counted skipped, not woken
+
+feature f30 /ai deprecated shim (default per spec amendment)
+  case shim translates to ordinary irc
+    given oz sends "/ai <prompt>" in a channel (ws/kv/api path)
+    then two oz privmsgs land in that channel, in order:
+         "/ai is deprecated — mentioning tacitus instead" then
+         "tacitus: <prompt>"; both ledgered source=command,
+         the command item acks after the mention line
+    given bare "/ai"
+    then notice + "tacitus: ping"
+    given "/ai <prompt>" in a dm with someone else
+    then notice in the dm, mention privmsg goes to tacitus
+         directly, never into the other person's dm
+    given "/ai ..." on tacitus's own session, or kind raw
+    then ordinary chat, unintercepted (f27 shape kept)
+    given BOWNSER_AI_SHIM_CHANNELS set (rollout staging)
+    then shim intercepts only listed channels; elsewhere /ai
+         falls through as chat until the list is cleared
+    then no bidipoqo client/config/code path remains in the
+         daemon; rollback = re-enable f8 (restore aicommand +
+         submit path from git history, BIDIPOQO_* env back)
+
+feature f31 oz read-only view of tacitus
+  case api read grant, write isolation kept
+    given oz session reads tacitus conversations/channels/
+          status (?user=tacitus), users/history/search/recent
+          on irc:tacitus:... ids
+    then 200 read-only data; status carries view_user
+    given oz session sends/joins/parts/mark-reads as tacitus
+          (api or ws), or tacitus reads/sends oz conversations
+    then 403, unchanged from f27
+    given pubsub fan-out
+    then tacitus event/users/conversations/status envelopes
+         also reach oz connections (read-only mirror, envelope
+         user names the owner); mark_read/send_state do not;
+         tacitus connections never receive oz envelopes
+  case hardchats switchable view
+    given hardchats loads
+    then default view is oz, unchanged parity
+    given oz switches to tacitus view (deliberate header switch)
+    then tacitus conversations/history/status render, composer
+         + join form hidden/disabled (no send-as), live events
+         render only in the matching view, switching back
+         restores oz view; kv rollback transport has no
+         tacitus view (switch hidden there)
