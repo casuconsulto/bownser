@@ -30,12 +30,15 @@ package apiserver
 
 import (
 	"context"
+	"strconv"
+
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/ozmos343/bownser/go/internal/sentledger"
 	"net"
 	"net/http"
 	"net/url"
@@ -49,11 +52,26 @@ type Status struct {
 	Server    string `json:"server"`
 	Connected bool   `json:"connected"`
 	Version   string `json:"version,omitempty"`
+	// f27: acting user + per-(user,server) connection states.
+	// top-level nick/server/connected stay the primary user's
+	// (hardchats ui + pre-f27 clients read those).
+	User    string         `json:"user,omitempty"`
+	Servers []ServerStatus `json:"servers,omitempty"`
+}
+
+// ServerStatus is one (user, server) supervisor's state (f27).
+type ServerStatus struct {
+	User      string `json:"user"`
+	Server    string `json:"server"`
+	Nick      string `json:"nick"`
+	Connected bool   `json:"connected"`
+	Enabled   bool   `json:"enabled"`
 }
 
 type Conversation struct {
 	ID       string `json:"id"`
 	Protocol string `json:"protocol"`
+	User     string `json:"user,omitempty"` // f27 owner
 	Server   string `json:"server,omitempty"`
 	Channel  string `json:"channel"`
 	Users    int    `json:"users"`
@@ -69,6 +87,19 @@ type Conversation struct {
 type State interface {
 	Status() Status
 	Conversations() []Conversation
+}
+
+// UserState is the f27 optional extension: per-user status +
+// conversation lists. without it, legacy State data is treated
+// as the primary user's (other users see empty).
+type UserState interface {
+	StatusFor(user string) Status
+	ConversationsFor(user string) []Conversation
+}
+
+// SentLedger is the f33 query surface (sentledger.Ledger).
+type SentLedger interface {
+	Query(user, channel, text string, since, until float64) (sentledger.Record, bool, error)
 }
 
 type Options struct {
@@ -99,8 +130,19 @@ type Options struct {
 	// markers from the journal; OnMarkRead journals before
 	// broadcast (error = refuse, no broadcast). nil OnMarkRead
 	// = f21 in-memory only.
-	InitialMarkRead map[string]string
-	OnMarkRead      func(conversation, eventID string) error
+	// f27: markers are per-user; OnMarkRead returns the
+	// canonical (final-shape) conversation id it journaled.
+	InitialMarkRead map[string]map[string]string
+	OnMarkRead      func(user, conversation, eventID string) (string, error)
+	// f27 auth scoping: per-user static bearer tokens (from the
+	// users file), primary user/server for legacy-id aliasing,
+	// and the known user list for publish fan-out.
+	UserTokens    map[string]string
+	PrimaryUser   string
+	PrimaryServer string
+	KnownUsers    []string
+	// f33 sent-ledger query backend; nil = 503.
+	Ledger SentLedger
 	// ReplaySize bounds the resume ring (zero = 1000).
 	ReplaySize int
 	// ConnBuffer bounds per-connection outbound queue; full =
@@ -148,6 +190,14 @@ func New(opts Options) *Server {
 	return &Server{opts: opts, secret: secret, limiter: newLimiter(opts.Now), startedAt: opts.Now()}
 }
 
+// SetKnownUsers refreshes the publish fan-out user list (f27:
+// daemon builds child sessions after the api server exists).
+func (s *Server) SetKnownUsers(users []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.opts.KnownUsers = users
+}
+
 // Configured reports whether any auth material exists. The
 // daemon refuses to start the listener when false (fail closed,
 // daemon itself continues).
@@ -166,6 +216,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /history", s.authed(s.handleHistory))
 	mux.HandleFunc("GET /search", s.authed(s.handleSearch))
 	mux.HandleFunc("GET /recent", s.authed(s.handleRecent))
+	mux.HandleFunc("POST /send", s.authed(s.handleSend))
+	mux.HandleFunc("GET /sent-ledger", s.authed(s.handleSentLedger))
 	mux.HandleFunc("GET /ws", s.authed(s.handleWS))
 	// everything else: auth first, then 404 (no route oracle).
 	mux.HandleFunc("/", s.authed(func(w http.ResponseWriter, r *http.Request) {
@@ -265,8 +317,16 @@ func (s *Server) passcodeMatches(passcode string) bool {
 }
 
 func (s *Server) signSession(exp time.Time) string {
+	return s.signSessionFor(s.sessionUser(), exp)
+}
+
+// signSessionFor: the token carries its user (f27). pre-f27
+// tokens (hardchats-minted {v:1,exp}, no user claim) verify as
+// the session user (oz) — no forced re-login at cutover.
+func (s *Server) signSessionFor(user string, exp time.Time) string {
 	payload := base64.RawURLEncoding.EncodeToString(
-		[]byte(`{"v":1,"exp":` + itoa(exp.UnixMilli()) + `}`))
+		[]byte(`{"v":1,"exp":` + itoa(exp.UnixMilli()) +
+			`,"user":` + strconv.Quote(user) + `}`))
 	mac := hmac.New(sha256.New, []byte(s.secret))
 	mac.Write([]byte(payload))
 	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
@@ -294,32 +354,40 @@ func itoa(n int64) string {
 	return string(b[i:])
 }
 
-func (s *Server) verifySession(token string) bool {
+// verifySession returns the token's user ("" = invalid).
+func (s *Server) verifySession(token string) string {
 	if token == "" || s.secret == "" {
-		return false
+		return ""
 	}
 	payload, sig, ok := strings.Cut(token, ".")
 	if !ok || payload == "" || sig == "" {
-		return false
+		return ""
 	}
 	mac := hmac.New(sha256.New, []byte(s.secret))
 	mac.Write([]byte(payload))
 	want := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if subtle.ConstantTimeCompare([]byte(sig), []byte(want)) != 1 {
-		return false
+		return ""
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(payload)
 	if err != nil {
-		return false
+		return ""
 	}
 	var data struct {
-		V   int   `json:"v"`
-		Exp int64 `json:"exp"`
+		V    int    `json:"v"`
+		Exp  int64  `json:"exp"`
+		User string `json:"user"`
 	}
 	if json.Unmarshal(raw, &data) != nil {
-		return false
+		return ""
 	}
-	return data.V == 1 && data.Exp > s.opts.Now().UnixMilli()
+	if data.V != 1 || data.Exp <= s.opts.Now().UnixMilli() {
+		return ""
+	}
+	if data.User == "" {
+		return s.sessionUser() // pre-f27 token: oz
+	}
+	return data.User
 }
 
 // wsBearerProtocol is the subprotocol name a browser client
@@ -340,14 +408,23 @@ func (s *Server) sessionUser() string {
 // passcode session (cookie, bearer, or ws subprotocol token) =
 // SessionUser; machine bearer = "machine". "" = unauthenticated.
 func (s *Server) authedUser(r *http.Request) string {
-	if c, err := r.Cookie("bouncer_session"); err == nil && s.verifySession(c.Value) {
-		return s.sessionUser()
+	if c, err := r.Cookie("bouncer_session"); err == nil {
+		if user := s.verifySession(c.Value); user != "" {
+			return user
+		}
 	}
 	auth := r.Header.Get("Authorization")
 	if strings.HasPrefix(auth, "Bearer ") {
 		presented := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		if s.verifySession(presented) {
-			return s.sessionUser()
+		if user := s.verifySession(presented); user != "" {
+			return user
+		}
+		// f27 per-user static tokens (users file api_token)
+		for user, token := range s.opts.UserTokens {
+			if token != "" &&
+				subtle.ConstantTimeCompare([]byte(presented), []byte(token)) == 1 {
+				return user
+			}
 		}
 		if s.opts.MachineToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MachineToken)) == 1 {
@@ -360,13 +437,109 @@ func (s *Server) authedUser(r *http.Request) string {
 		parts := strings.Split(v, ",")
 		for i, p := range parts {
 			if strings.TrimSpace(p) == wsBearerProtocol && i+1 < len(parts) {
-				if s.verifySession(strings.TrimSpace(parts[i+1])) {
-					return s.sessionUser()
+				if user := s.verifySession(strings.TrimSpace(parts[i+1])); user != "" {
+					return user
 				}
 			}
 		}
 	}
 	return ""
+}
+
+// primaryUser: legacy-config user (f27 user one).
+func (s *Server) primaryUser() string {
+	if s.opts.PrimaryUser != "" {
+		return s.opts.PrimaryUser
+	}
+	return s.sessionUser()
+}
+
+// ownerOfConversation resolves a conversation id's user.
+// final shape irc:<user>:<server>:<channel>; pre-f27 alias
+// irc:<server>:<channel> is the primary user's. a known user
+// name in segment two decides; otherwise a dotted segment is a
+// server hostname (legacy), a bare segment is a user.
+func (s *Server) ownerOfConversation(id string) string {
+	parts := strings.SplitN(id, ":", 4)
+	if len(parts) < 3 || parts[0] != "irc" {
+		return ""
+	}
+	for _, u := range s.opts.KnownUsers {
+		if parts[1] == u {
+			return u
+		}
+	}
+	if len(parts) == 4 && !strings.Contains(parts[1], ".") {
+		return parts[1]
+	}
+	return s.primaryUser()
+}
+
+// canonicalConversation rewrites a legacy alias id to final
+// shape for the primary user; final ids pass through.
+func (s *Server) canonicalConversation(id string) string {
+	parts := strings.SplitN(id, ":", 4)
+	if len(parts) == 3 && parts[0] == "irc" &&
+		s.ownerOfConversation(id) == s.primaryUser() {
+		return "irc:" + s.primaryUser() + ":" + parts[1] + ":" + parts[2]
+	}
+	return id
+}
+
+// authorizeConversation: machine any; a user only their own
+// (f31 later grants oz a read-only tacitus view in the ui; the
+// api isolation here is the f27 contract).
+func (s *Server) authorizeConversation(user, id string) bool {
+	if user == "machine" {
+		return true
+	}
+	owner := s.ownerOfConversation(id)
+	if owner == "" {
+		return true // malformed id: downstream 400/404, nothing to leak
+	}
+	return owner == user
+}
+
+func forbidden(w http.ResponseWriter) {
+	writeJSON(w, 403, map[string]any{"ok": false, "error": "forbidden"})
+}
+
+// statusFor/conversationsFor: UserState when the daemon offers
+// it; legacy State belongs to the primary user.
+func (s *Server) statusFor(user string) Status {
+	if s.opts.State == nil {
+		return Status{}
+	}
+	if us, ok := s.opts.State.(UserState); ok {
+		return us.StatusFor(user)
+	}
+	if user != s.primaryUser() && user != "machine" {
+		return Status{User: user}
+	}
+	st := s.opts.State.Status()
+	st.User = user
+	return st
+}
+
+func (s *Server) conversationsFor(user string) []Conversation {
+	if s.opts.State == nil {
+		return []Conversation{}
+	}
+	if us, ok := s.opts.State.(UserState); ok {
+		convs := us.ConversationsFor(user)
+		if convs == nil {
+			return []Conversation{}
+		}
+		return convs
+	}
+	if user != s.primaryUser() && user != "machine" {
+		return []Conversation{}
+	}
+	convs := s.opts.State.Conversations()
+	if convs == nil {
+		return []Conversation{}
+	}
+	return convs
 }
 
 func (s *Server) authedRequest(r *http.Request) bool {
@@ -442,15 +615,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	st := Status{}
-	convs := 0
-	if s.opts.State != nil {
-		st = s.opts.State.Status()
-		convs = len(s.opts.State.Conversations())
-	}
+	user := s.authedUser(r)
+	st := s.statusFor(user)
+	convs := len(s.conversationsFor(user))
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "nick": st.Nick, "server": st.Server,
 		"connected": st.Connected, "version": st.Version,
+		"user": user, "servers": st.Servers,
 		"conversations":      convs,
 		"uptime_sec":         int64(s.opts.Now().Sub(s.startedAt).Seconds()),
 		"archive_configured": s.opts.Archive != nil,
@@ -458,14 +629,106 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request) {
-	convs := []Conversation{}
-	if s.opts.State != nil {
-		convs = s.opts.State.Conversations()
-	}
-	if convs == nil {
-		convs = []Conversation{}
-	}
+	convs := s.conversationsFor(s.authedUser(r))
 	writeJSON(w, 200, map[string]any{"ok": true, "conversations": convs})
+}
+
+// handleSend is the f27/f33 api send path: same OnCommand seam
+// as ws publishes (journal, pacing, ledger at ack), source=api.
+// auth-scoped: a user sends only as themselves.
+func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	user := s.authedUser(r)
+	var body struct {
+		Conversation string `json:"conversation"`
+		Text         string `json:"text"`
+		Kind         string `json:"kind"`
+		ClientID     string `json:"client_id"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
+	if dec.Decode(&body) != nil || body.Conversation == "" || body.Text == "" {
+		writeJSON(w, 400, map[string]any{"ok": false,
+			"error": "conversation + text required"})
+		return
+	}
+	if !s.authorizeConversation(user, body.Conversation) {
+		forbidden(w)
+		return
+	}
+	if s.opts.OnCommand == nil {
+		writeJSON(w, 503, map[string]any{"ok": false, "error": "publishing not wired"})
+		return
+	}
+	clientID := body.ClientID
+	if clientID == "" {
+		clientID = "api-" + itoa(s.opts.Now().UnixNano())
+	}
+	err := s.opts.OnCommand(Command{
+		Type: "message", ClientID: clientID,
+		Conversation: body.Conversation, Text: body.Text,
+		Kind: body.Kind, User: user, Source: "api",
+	})
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "client_id": clientID})
+}
+
+// handleSentLedger is the f33 query endpoint: exact text +
+// channel + optional time window -> match + record. oz (the
+// primary user) queries any user read-only (f31 shape); other
+// users only their own; machine any.
+func (s *Server) handleSentLedger(w http.ResponseWriter, r *http.Request) {
+	user := s.authedUser(r)
+	q := r.URL.Query()
+	target := q.Get("user")
+	if target == "" {
+		target = user
+	}
+	if user != "machine" && user != s.primaryUser() && target != user {
+		forbidden(w)
+		return
+	}
+	channel, text := q.Get("channel"), q.Get("text")
+	if channel == "" || text == "" {
+		writeJSON(w, 400, map[string]any{"ok": false,
+			"error": "channel + text required"})
+		return
+	}
+	var since, until float64
+	for _, kv := range []struct {
+		name string
+		dst  *float64
+	}{{"since", &since}, {"until", &until}} {
+		if raw := q.Get(kv.name); raw != "" {
+			f, err := strconv.ParseFloat(raw, 64)
+			if err != nil || f < 0 {
+				writeJSON(w, 400, map[string]any{"ok": false,
+					"error": "bad " + kv.name})
+				return
+			}
+			*kv.dst = f
+		}
+	}
+	if s.opts.Ledger == nil {
+		writeJSON(w, 503, map[string]any{"ok": false, "error": "sent-ledger unavailable"})
+		return
+	}
+	rec, found, err := s.opts.Ledger.Query(target, channel, text, since, until)
+	if err != nil {
+		if s.opts.Logf != nil {
+			s.opts.Logf("api: sent-ledger query failed: %v", err)
+		}
+		writeJSON(w, 500, map[string]any{"ok": false,
+			"error": "sent-ledger chain broken", "chain_ok": false})
+		return
+	}
+	body := map[string]any{"ok": true, "match": found, "user": target,
+		"channel": channel, "chain_ok": true}
+	if found {
+		body["record"] = rec
+	}
+	writeJSON(w, 200, body)
 }
 
 // --- rate limiting ----------------------------------------------

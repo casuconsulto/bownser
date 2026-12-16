@@ -81,8 +81,8 @@ const (
 
 func (s *Server) handleChannels(w http.ResponseWriter, r *http.Request) {
 	chans := []Conversation{}
-	if s.opts.State != nil {
-		for _, c := range s.opts.State.Conversations() {
+	{
+		for _, c := range s.conversationsFor(s.authedUser(r)) {
 			if !c.DM {
 				chans = append(chans, c)
 			}
@@ -95,6 +95,10 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	conv := r.URL.Query().Get("conversation")
 	if conv == "" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "conversation required"})
+		return
+	}
+	if !s.authorizeConversation(s.authedUser(r), conv) {
+		forbidden(w)
 		return
 	}
 	lister, ok := s.opts.State.(UserLister)
@@ -176,6 +180,10 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "conversation required"})
 		return
 	}
+	if !s.authorizeConversation(s.authedUser(r), conv) {
+		forbidden(w)
+		return
+	}
 	limit, beforeTS, hasBefore, ok := pageParams(w, r, historyDefaultLimit, historyMaxLimit)
 	if !ok {
 		return
@@ -212,6 +220,17 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conv := r.URL.Query().Get("conversation")
+	// f27: search without a conversation searches the primary
+	// archive namespace; only primary/machine may do that.
+	if conv == "" {
+		if u := s.authedUser(r); u != "machine" && u != s.primaryUser() {
+			forbidden(w)
+			return
+		}
+	} else if !s.authorizeConversation(s.authedUser(r), conv) {
+		forbidden(w)
+		return
+	}
 	limit, beforeTS, hasBefore, ok := pageParams(w, r, searchDefaultLimit, searchMaxLimit)
 	if !ok {
 		return
@@ -258,6 +277,10 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 	conv := r.URL.Query().Get("conversation")
 	if conv == "" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "conversation required"})
+		return
+	}
+	if !s.authorizeConversation(s.authedUser(r), conv) {
+		forbidden(w)
 		return
 	}
 	limit := 100

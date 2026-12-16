@@ -58,6 +58,9 @@ type Command struct {
 	// is user-scoped now so f27 multi-user is routing, not a
 	// protocol change.
 	User string
+	// Source is the transport the publish arrived on: "ws"
+	// (default) or "api" (POST /send). f33 ledger source.
+	Source string
 }
 
 type envelope struct {
@@ -77,6 +80,9 @@ type envelope struct {
 	Reason        string            `json:"reason,omitempty"`
 	Filter        []string          `json:"filter,omitempty"`
 	User          string            `json:"user,omitempty"`
+	// target (f27): only this user's connections (plus machine)
+	// receive the envelope. unexported: never on the wire.
+	target string
 }
 
 type hub struct {
@@ -85,7 +91,7 @@ type hub struct {
 	ring     []envelope
 	ringCap  int
 	conns    map[*wsClientConn]bool
-	markRead map[string]string
+	markRead map[string]map[string]string // user -> conv -> event id
 }
 
 type wsClientConn struct {
@@ -110,9 +116,13 @@ func (s *Server) hubLocked() *hub {
 		if cap <= 0 {
 			cap = 1000
 		}
-		mr := make(map[string]string, len(s.opts.InitialMarkRead))
-		for k, v := range s.opts.InitialMarkRead {
-			mr[k] = v
+		mr := make(map[string]map[string]string, len(s.opts.InitialMarkRead))
+		for user, markers := range s.opts.InitialMarkRead {
+			cp := make(map[string]string, len(markers))
+			for k, v := range markers {
+				cp[s.canonicalConversation(k)] = v
+			}
+			mr[user] = cp
 		}
 		s.hub = &hub{ringCap: cap, conns: map[*wsClientConn]bool{},
 			markRead: mr}
@@ -138,6 +148,11 @@ func (s *Server) publish(env envelope) {
 	}
 	var slow []*wsClientConn
 	for c := range h.conns {
+		// f27 isolation: targeted envelopes reach only the
+		// owning user's connections (machine sees all).
+		if env.target != "" && c.user != env.target && c.user != "machine" {
+			continue
+		}
 		if env.Conversation != "" && c.filter != nil && !c.filter[env.Conversation] {
 			continue
 		}
@@ -160,7 +175,8 @@ func (s *Server) PublishEvent(conversation string, event any) {
 	if err != nil {
 		return
 	}
-	s.publish(envelope{Type: "event", Conversation: conversation, Event: raw})
+	s.publish(envelope{Type: "event", Conversation: conversation, Event: raw,
+		target: s.ownerOfConversation(conversation)})
 }
 
 // PublishUsers: channel-scoped users snapshot on change.
@@ -169,39 +185,62 @@ func (s *Server) PublishUsers(conversation string, users any) {
 	if err != nil {
 		return
 	}
-	s.publish(envelope{Type: "users", Conversation: conversation, Users: raw})
+	s.publish(envelope{Type: "users", Conversation: conversation, Users: raw,
+		target: s.ownerOfConversation(conversation)})
 }
 
-// PublishConversations: the conversation list changed (join /
-// part / dm opened or closed); clients replace their list.
+// PublishConversations: the conversation list changed. f27:
+// each known user gets their own list, targeted.
 func (s *Server) PublishConversations() {
-	convs := []Conversation{}
-	if s.opts.State != nil {
-		convs = s.opts.State.Conversations()
+	for _, user := range s.knownUsers() {
+		s.PublishConversationsFor(user)
 	}
-	s.publish(envelope{Type: "conversations", Conversations: convs})
 }
 
-// PublishStatus: daemon status delta.
-func (s *Server) PublishStatus() {
-	st := Status{}
-	if s.opts.State != nil {
-		st = s.opts.State.Status()
+func (s *Server) PublishConversationsFor(user string) {
+	s.publish(envelope{Type: "conversations",
+		Conversations: s.conversationsFor(user), target: user})
+}
+
+// knownUsers: publish fan-out list (primary first, deduped).
+func (s *Server) knownUsers() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, u := range append([]string{s.primaryUser()}, s.opts.KnownUsers...) {
+		if u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
 	}
-	s.publish(envelope{Type: "status", Status: &st})
+	return out
+}
+
+// PublishStatus: daemon status delta, per-user servers list
+// (f27): each known user gets their scoped status.
+func (s *Server) PublishStatus() {
+	for _, user := range s.knownUsers() {
+		st := s.statusFor(user)
+		s.publish(envelope{Type: "status", Status: &st, target: user})
+	}
 }
 
 // PublishSendState: queue lifecycle for a client-published
 // message (f22 persistent queue publishes the same shape).
 func (s *Server) PublishSendState(clientID, state string) {
-	s.publish(envelope{Type: "send_state", ClientID: clientID, State: state})
+	s.PublishSendStateFor(s.primaryUser(), clientID, state)
 }
 
-// MarkRead returns the stored read marker for a conversation.
-func (s *Server) MarkRead(conversation string) string {
+func (s *Server) PublishSendStateFor(user, clientID, state string) {
+	s.publish(envelope{Type: "send_state", ClientID: clientID,
+		State: state, target: user})
+}
+
+// MarkRead returns a user's stored marker for a conversation
+// (legacy alias ids canonicalize, f27 migration).
+func (s *Server) MarkRead(user, conversation string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hubLocked().markRead[conversation]
+	return s.hubLocked().markRead[user][s.canonicalConversation(conversation)]
 }
 
 // originAllowed: no Origin (tui/machine) ok; browser Origin must
@@ -244,7 +283,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	h := s.hubLocked()
 	h.conns[c] = true
-	hello := s.helloEnvelopeLocked(h)
+	hello := s.helloEnvelopeLocked(h, c.user)
 	hello.User = c.user
 	helloData, _ := json.Marshal(hello)
 	c.send <- helloData
@@ -263,15 +302,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	c.drop(1000, "")
 }
 
-func (s *Server) helloEnvelopeLocked(h *hub) envelope {
-	st := Status{}
-	convs := []Conversation{}
-	if s.opts.State != nil {
-		st = s.opts.State.Status()
-		convs = s.opts.State.Conversations()
+func (s *Server) helloEnvelopeLocked(h *hub, user string) envelope {
+	st := s.statusFor(user)
+	convs := s.conversationsFor(user)
+	markerUser := user
+	if user == "machine" {
+		markerUser = s.primaryUser()
 	}
-	mr := make(map[string]string, len(h.markRead))
-	for k, v := range h.markRead {
+	mr := make(map[string]string, len(h.markRead[markerUser]))
+	for k, v := range h.markRead[markerUser] {
 		mr[k] = v
 	}
 	return envelope{Type: "hello", Seq: h.seq, Status: &st,
@@ -300,6 +339,9 @@ func (s *Server) replayLocked(h *hub, c *wsClientConn, last uint64) {
 	}
 	for _, env := range h.ring {
 		if env.Seq <= last {
+			continue
+		}
+		if env.target != "" && c.user != env.target && c.user != "machine" {
 			continue
 		}
 		data, err := json.Marshal(env)
@@ -391,23 +433,37 @@ func (s *Server) wsReader(c *wsClientConn) {
 				s.sendEnv(c, envelope{Type: "error", Error: "mark_read needs conversation + event_id"})
 				continue
 			}
+			if !s.authorizeConversation(c.user, msg.Conversation) {
+				s.sendEnv(c, envelope{Type: "error", Error: "forbidden"})
+				continue
+			}
+			owner := s.ownerOfConversation(msg.Conversation)
+			canonical := s.canonicalConversation(msg.Conversation)
 			// f22: journal before broadcast; a persist failure
 			// refuses rather than syncing a marker that would
 			// vanish on restart.
 			if s.opts.OnMarkRead != nil {
-				if err := s.opts.OnMarkRead(msg.Conversation, msg.EventID); err != nil {
+				canon, err := s.opts.OnMarkRead(owner, msg.Conversation, msg.EventID)
+				if err != nil {
 					s.sendEnv(c, envelope{Type: "error",
 						Error: "mark_read not persisted: " + err.Error()})
 					continue
 				}
+				if canon != "" {
+					canonical = canon
+				}
 			}
 			s.mu.Lock()
-			s.hubLocked().markRead[msg.Conversation] = msg.EventID
+			h := s.hubLocked()
+			if h.markRead[owner] == nil {
+				h.markRead[owner] = map[string]string{}
+			}
+			h.markRead[owner][canonical] = msg.EventID
 			s.mu.Unlock()
-			// broadcast to all incl sender: other devices sync,
-			// sender treats as confirmation.
+			// broadcast to the owner's devices incl sender.
 			s.publish(envelope{Type: "mark_read",
-				Conversation: msg.Conversation, EventID: msg.EventID})
+				Conversation: canonical, EventID: msg.EventID,
+				target: owner})
 		case "message", "control":
 			// per-connection publish rate limit
 			now := time.Now()
@@ -420,6 +476,11 @@ func (s *Server) wsReader(c *wsClientConn) {
 					Error: "publish rate limited"})
 				continue
 			}
+			if !s.authorizeConversation(c.user, msg.Conversation) {
+				s.sendEnv(c, envelope{Type: "error", ClientID: msg.ClientID,
+					Error: "forbidden"})
+				continue
+			}
 			if s.opts.OnCommand == nil {
 				s.sendEnv(c, envelope{Type: "error", ClientID: msg.ClientID,
 					Error: "publishing not wired"})
@@ -429,6 +490,7 @@ func (s *Server) wsReader(c *wsClientConn) {
 				Type: msg.Type, ClientID: msg.ClientID,
 				Conversation: msg.Conversation, Text: msg.Text,
 				Kind: msg.Kind, Action: msg.Action, User: c.user,
+				Source: "ws",
 			})
 			if err != nil {
 				s.sendEnv(c, envelope{Type: "error", ClientID: msg.ClientID,

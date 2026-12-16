@@ -267,7 +267,7 @@ func TestWSClientPublishAndMarkRead(t *testing.T) {
 	if b["type"] != "mark_read" || b["event_id"] != "ev9" {
 		t.Fatalf("mark_read broadcast: %v", b)
 	}
-	if s.MarkRead("irc:irc.example:#tcpdirect") != "ev9" {
+	if s.MarkRead("oz", "irc:irc.example:#tcpdirect") != "ev9" {
 		t.Fatal("mark-read not stored")
 	}
 }
