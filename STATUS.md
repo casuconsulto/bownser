@@ -1,8 +1,16 @@
 # bownser status
 
-updated dec 16 2026 ~03:47 cst (phase gates 5+6: f28 + f29).
+updated dec 16 2026 ~13:50 cst (vercel-exit: ec2 move + casu-mcp bouncer).
 
-- live: go daemon 0305631 on the box (`bouncer-go`, user oz,
+- live: go daemon 3a8e832 on ec2 since dec 16 ~13:42 cst
+  (`bouncer-go`, user ubuntu, loopback 127.0.0.1:8031 behind
+  api-host caddy; cloudzy daemon inactive), casu-mcp bouncer_*
+  on api.casuconsulto.click/bownser (dedicated mcp token acts
+  as oz, no -- tacitus tag), daemon kv loops against ec2
+  hardchats-relay local kv (not vercel), cloudzy prune timer
+  disabled. hardchats ui still vercel canonical (flip oz's).
+  detail: go/API.md vercel-exit + casu-deck contract sections.
+- previously: go daemon 0305631 on cloudzy (`bouncer-go`, user oz,
   cap 48/80mb, rss ~14.1mib ps / ~7.2mb cgroup both users
   connected, NRestarts=0), oz + tacitus both connected
   ircd.chat (sasl + nickserv +r each), hardchats ui on ws
