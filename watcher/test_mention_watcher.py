@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""f30 mention watcher tests (ptest mention-wake). stdlib only."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mention_watcher as mw
+
+
+def ev(eid="e1", typ="privmsg", channel="#hardchats-test", nick="oz",
+       text="hello", ts=1000.0, echo=False):
+    e = {"id": eid, "ts": ts, "type": typ, "channel": channel,
+         "nick": nick, "target": channel, "text": text}
+    if echo:
+        e["echo"] = True
+    return e
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_mention_word_forms_wake(self):
+        for text in ["tacitus: hi", "@tacitus hi", "hey tacitus",
+                     "TACITUS?", "ask tacitus, please"]:
+            self.assertEqual(
+                mw.classify(ev(text=text), "tacitus"), "mention", text)
+
+    def test_name_inside_word_and_ordinary_do_not_wake(self):
+        for text in ["tacitusian vibes", "hello channel", "tacitu"]:
+            self.assertEqual(
+                mw.classify(ev(text=text), "tacitus"), "ordinary", text)
+
+    def test_dm_wakes_service_and_self_do_not(self):
+        self.assertEqual(mw.classify(
+            ev(channel="oz", nick="oz", text="hi"), "tacitus"), "dm")
+        self.assertEqual(mw.classify(
+            ev(channel="NickServ", nick="NickServ", text="identified"),
+            "tacitus"), "ignore")
+        self.assertEqual(mw.classify(
+            ev(nick="tacitus", text="tacitus: self"), "tacitus"), "ignore")
+        self.assertEqual(mw.classify(
+            ev(text="tacitus: echo", echo=True), "tacitus"), "ignore")
+        self.assertEqual(mw.classify(
+            ev(typ="join", text=""), "tacitus"), "ignore")
+
+
+class StateTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.state = mw.State(os.path.join(self.dir, "state.json"))
+
+    def test_ordinary_buffers_and_counts_never_pending(self):
+        self.state.record(ev(eid="a", text="plain traffic"), "ordinary")
+        self.state.record(ev(eid="b", text="more traffic"), "ordinary")
+        self.assertEqual(self.state.data["counters"]["ordinary"], 2)
+        self.assertEqual(self.state.data["pending"], [])
+        ctx = self.state.context_for("#hardchats-test")
+        self.assertEqual([c["text"] for c in ctx],
+                         ["plain traffic", "more traffic"])
+
+    def test_dedupe_by_event_id_across_reload(self):
+        self.assertTrue(self.state.mark_seen("e1"))
+        self.assertFalse(self.state.mark_seen("e1"))
+        self.state.save()
+        again = mw.State(os.path.join(self.dir, "state.json"))
+        self.assertFalse(again.mark_seen("e1"))
+
+    def test_pending_wake_persists(self):
+        self.state.queue_wake(ev(text="tacitus: hi"), "mention",
+                              "irc:tacitus:ircd.chat:#hardchats-test")
+        self.state.save()
+        again = mw.State(os.path.join(self.dir, "state.json"))
+        self.assertEqual(len(again.data["pending"]), 1)
+        self.assertEqual(again.data["pending"][0]["event"]["id"], "e1")
+
+
+class WakeTextTest(unittest.TestCase):
+    def test_wake_text_carries_marker_context_and_reply_route(self):
+        wake = {"kind": "mention",
+                "conversation": "irc:tacitus:ircd.chat:#hardchats-test",
+                "event": ev(text="tacitus: what is up")}
+        ctx = [{"nick": "alice", "text": "earlier line", "ts": 900}]
+        text = mw.wake_text(wake, ctx)
+        self.assertIn("event_id: e1", text)
+        self.assertIn("#hardchats-test", text)
+        self.assertIn("earlier line", text)
+        self.assertIn("tacitus_send", text)
+        self.assertIn("channel", text)
+
+
+class FrameTest(unittest.TestCase):
+    def test_server_frame_roundtrip_unmasked(self):
+        payload = b'{"type":"event"}'
+        frame = mw.encode_frame(0x1, payload, mask_key=None)
+        opcode, got, rest = mw.decode_frame(frame)
+        self.assertEqual((opcode, got, rest), (0x1, payload, b""))
+
+    def test_client_frame_is_masked_and_decodes(self):
+        payload = b"pong-data"
+        frame = mw.encode_frame(0xA, payload, mask_key=b"\x01\x02\x03\x04")
+        self.assertTrue(frame[1] & 0x80)
+        opcode, got, _ = mw.decode_frame(frame)
+        self.assertEqual((opcode, got), (0xA, payload))
+
+    def test_extended_length_and_partial(self):
+        payload = b"x" * 300
+        frame = mw.encode_frame(0x1, payload, mask_key=None)
+        self.assertIsNone(mw.decode_frame(frame[:10]))
+        opcode, got, _ = mw.decode_frame(frame)
+        self.assertEqual(got, payload)
+
+
+if __name__ == "__main__":
+    unittest.main()
