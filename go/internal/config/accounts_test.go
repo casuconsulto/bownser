@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +85,30 @@ func TestUsersFileRejectsLiteralPlusEnvSecret(t *testing.T) {
 			t.Errorf("literal+env secret accepted: %s", content)
 		}
 	}
-	_ = os.Getenv
+}
+
+func TestEnvRefSecretNotWrittenBackOnUpdate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "users.json")
+	content := `{"users":[{"name":"oz","admin":true,"servers":[{"name":"ircd.chat","host":"ircd.chat","nick":"oz","sasl_user":"oz","sasl_pass_env":"IRC_SASL_PASS","channels":["#tcpdirect"]}]}]}`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := UpdateUsersFile(path, func(users []UserConfig) error {
+		users[0].Servers[0].Channels = append(users[0].Servers[0].Channels, "#casuconsulto")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"sasl_pass_env": "IRC_SASL_PASS"`) {
+		t.Fatalf("env ref lost on update: %s", data)
+	}
+	if strings.Contains(string(data), `"sasl_pass":`) {
+		t.Fatalf("resolved secret written back: %s", data)
+	}
 }
