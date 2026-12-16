@@ -18,6 +18,11 @@ type Message struct {
 	Kind    string // privmsg, action, join, part, raw
 	TS      *float64
 	Extra   map[string]any
+	// f33 ledger seam metadata: who sent it, on which server,
+	// via which path (ws|kv|api|ui|command).
+	User   string
+	Server string
+	Source string
 }
 
 // SanitizeAndSplit mirrors sanitize_and_split: split on cr/lf so
@@ -98,6 +103,11 @@ type Options struct {
 	// redispatches when connected. nil = f7 behavior.
 	OnFail func(msg Message)
 	OnEcho func(msg Message, line string)
+	// OnSent (f33): every line reached the wire; called before
+	// OnAck, including derived messages with id "" (np/ai/
+	// command-generated) that never ack. the sent-ledger writes
+	// here — the outbox ack seam.
+	OnSent func(msg Message)
 	Logf   func(format string, args ...any)
 }
 
@@ -249,6 +259,9 @@ func (q *Queue) process(item queued, lastSend *time.Time) (completed bool) {
 			q.safeEcho(item.msg, line)
 		}
 	}
+	if sentOK && q.opts.OnSent != nil {
+		q.safeSent(item.msg)
+	}
 	if sentOK && item.msg.ID != "" && q.opts.OnAck != nil {
 		q.safeAck(item.msg.ID)
 	}
@@ -256,6 +269,15 @@ func (q *Queue) process(item queued, lastSend *time.Time) (completed bool) {
 		q.safeFail(item.msg)
 	}
 	return true
+}
+
+func (q *Queue) safeSent(msg Message) {
+	defer func() {
+		if r := recover(); r != nil {
+			q.logf("Sent handler error: %v", r)
+		}
+	}()
+	q.opts.OnSent(msg)
 }
 
 func (q *Queue) safeEcho(msg Message, line string) {

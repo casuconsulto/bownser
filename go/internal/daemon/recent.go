@@ -67,10 +67,14 @@ func (d *Daemon) recordRecent(channel string, ev *irc.Event) {
 // conversation id. found = conversation is known (ui list,
 // joined, configured, or has a tail) even when empty.
 func (d *Daemon) Recent(conversation string, limit int) (any, bool) {
-	channel, err := d.parseConversation(conversation)
+	sess, channel, err := d.rootDaemon().resolveConversation(conversation)
 	if err != nil {
 		return nil, false
 	}
+	return sess.recentForChannel(channel, limit)
+}
+
+func (d *Daemon) recentForChannel(channel string, limit int) (any, bool) {
 	d.recentMu.Lock()
 	msgs := append([]*irc.Event(nil), d.recent[channel]...)
 	d.recentMu.Unlock()
@@ -150,9 +154,11 @@ func (d *Daemon) loadUIConversations() {
 		}
 	}
 	if len(d.uiConvs) == 0 {
-		// first run: kv parity seed (#tcpdirect default) plus
-		// configured channels oz asked the daemon to join.
-		d.uiConvs["#tcpdirect"] = true
+		// first run: kv parity seed (#tcpdirect default, primary
+		// only) plus configured channels for this session.
+		if !d.isChild {
+			d.uiConvs["#tcpdirect"] = true
+		}
 		for _, ch := range d.cfg.IRCChannels {
 			d.uiConvs[ch] = true
 		}
@@ -206,7 +212,7 @@ func (d *Daemon) uiConvAdd(channel string) {
 	}
 	d.uiMu.Unlock()
 	if changed && d.apiServer != nil {
-		d.apiServer.PublishConversations()
+		d.apiServer.PublishConversationsFor(d.userName())
 	}
 }
 
@@ -219,7 +225,7 @@ func (d *Daemon) uiConvRemove(channel string) {
 	}
 	d.uiMu.Unlock()
 	if changed && d.apiServer != nil {
-		d.apiServer.PublishConversations()
+		d.apiServer.PublishConversationsFor(d.userName())
 	}
 }
 

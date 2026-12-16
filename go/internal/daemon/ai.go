@@ -128,7 +128,7 @@ func (d *Daemon) pollAndPostAI(ctx context.Context, channel, prompt, jobID strin
 func (d *Daemon) postAIResult(ctx context.Context, channel, prompt, answer string) {
 	d.sendQueue.Enqueue(sendqueue.Message{
 		ID: "", Channel: channel,
-		Text: aicommand.EchoLine(prompt), Kind: "privmsg",
+		Text: aicommand.EchoLine(prompt), Kind: "privmsg", Source: "command",
 	})
 	gap := d.opts.AIPostGap
 	if gap <= 0 {
@@ -148,7 +148,7 @@ func (d *Daemon) postAIResult(ctx context.Context, channel, prompt, answer strin
 	}
 	for _, line := range lines {
 		d.sendQueue.Enqueue(sendqueue.Message{
-			ID: "", Channel: channel, Text: line, Kind: "privmsg",
+			ID: "", Channel: channel, Text: line, Kind: "privmsg", Source: "command",
 		})
 	}
 	d.logf("ai: posted result to %s (%d line(s))", channel, len(lines))

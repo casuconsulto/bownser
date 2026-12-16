@@ -8,20 +8,74 @@ import (
 	"github.com/ozmos343/bownser/go/internal/apiserver"
 )
 
-// f20: daemon as apiserver.State. conversation ids namespaced
-// irc:<server>:<channel-or-dm-nick> from day one (f25 multi-
-// server / f26 discord additive later).
+// f20: daemon as apiserver.State. f27: conversation ids final
+// shape irc:<user>:<server>:<channel-or-dm-nick> (pre-f27 alias
+// irc:<server>:<channel> resolves to the primary session).
 
 func (d *Daemon) Status() apiserver.Status {
+	return d.StatusFor(d.primaryUser())
+}
+
+// StatusFor is the f27 per-user status: top-level nick/server/
+// connected are the acting user's first session (primary for
+// oz/machine); servers[] lists every (user, server) the acting
+// user may see — primary + machine see all, others only their
+// own. disabled sessions report enabled=false.
+func (d *Daemon) StatusFor(user string) apiserver.Status {
+	root := d.rootDaemon()
+	var servers []apiserver.ServerStatus
+	var mine *Daemon
+	for _, sess := range root.sessions() {
+		if user != "machine" && user != root.primaryUser() &&
+			sess.userName() != user {
+			continue
+		}
+		servers = append(servers, apiserver.ServerStatus{
+			User:      sess.userName(),
+			Server:    sess.serverLabel(),
+			Nick:      sess.client.Nick(),
+			Connected: sess.enabled && sess.connectedFn != nil && sess.connectedFn(),
+			Enabled:   sess.enabled,
+		})
+		if mine == nil && sess.userName() == user {
+			mine = sess
+		}
+	}
+	if mine == nil {
+		mine = root
+	}
 	return apiserver.Status{
-		Nick:      d.cfg.IRCNick,
-		Server:    d.cfg.IRCServer,
-		Connected: d.connectedFn != nil && d.connectedFn(),
-		Version:   d.opts.Version,
+		Nick:      mine.client.Nick(),
+		Server:    mine.serverLabel(),
+		Connected: mine.enabled && mine.connectedFn != nil && mine.connectedFn(),
+		Version:   root.opts.Version,
+		User:      user,
+		Servers:   servers,
 	}
 }
 
+// ConversationsFor: machine sees every session's list; a user
+// sees only their own sessions' (f27 isolation; oz's read-only
+// tacitus view is f31).
+func (d *Daemon) ConversationsFor(user string) []apiserver.Conversation {
+	root := d.rootDaemon()
+	var out []apiserver.Conversation
+	for _, sess := range root.sessions() {
+		if user != "machine" && sess.userName() != user {
+			continue
+		}
+		out = append(out, sess.sessionConversations()...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
 func (d *Daemon) Conversations() []apiserver.Conversation {
+	return d.ConversationsFor(d.primaryUser())
+}
+
+// sessionConversations is one session's conversation list.
+func (d *Daemon) sessionConversations() []apiserver.Conversation {
 	d.stateMu.Lock()
 	snap := d.state.SnapshotAll()
 	topics := map[string]string{}
@@ -50,7 +104,8 @@ func (d *Daemon) Conversations() []apiserver.Conversation {
 		out = append(out, apiserver.Conversation{
 			ID:       d.conversationID(channel),
 			Protocol: "irc",
-			Server:   d.cfg.IRCServer,
+			User:     d.userName(),
+			Server:   d.serverLabel(),
 			Channel:  channel,
 			Users:    users,
 			DM:       dm,
@@ -107,10 +162,14 @@ func (d *Daemon) startAPI(ctx context.Context) {
 // configured channel with no membership yet is found-empty; a
 // dm conversation reports its single peer row.
 func (d *Daemon) Users(conversation string) ([]apiserver.User, bool) {
-	channel, err := d.parseConversation(conversation)
+	sess, channel, err := d.rootDaemon().resolveConversation(conversation)
 	if err != nil {
 		return nil, false
 	}
+	return sess.usersForChannel(channel)
+}
+
+func (d *Daemon) usersForChannel(channel string) ([]apiserver.User, bool) {
 	if !strings.HasPrefix(channel, "#") && !strings.HasPrefix(channel, "&") {
 		return []apiserver.User{{Nick: channel}}, true
 	}

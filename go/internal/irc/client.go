@@ -29,7 +29,10 @@ type ClientConfig struct {
 	Channels []string
 	SASLUser string // empty = unset
 	SASLPass string
-	OnEvent  func(*Event) error
+	// NickServPass (f27): identify password when it differs
+	// from the sasl password; empty = SASLPass (legacy shape).
+	NickServPass string
+	OnEvent      func(*Event) error
 	// Logf receives the python logger's lines ("IRC >> ...",
 	// "IRC << ...", registration notes). nil = std log.
 	Logf func(format string, args ...any)
@@ -321,9 +324,13 @@ func (c *Client) handleLine(line string) {
 		c.registered = true
 		c.mu.Unlock()
 		c.logf("IRC registration complete (001 RPL_WELCOME received)")
-		if c.cfg.SASLPass != "" {
+		identifyPass := c.cfg.NickServPass
+		if identifyPass == "" {
+			identifyPass = c.cfg.SASLPass
+		}
+		if identifyPass != "" {
 			c.logf("Sending NickServ identification fallback...")
-			_ = c.SendRaw("PRIVMSG NickServ :IDENTIFY " + c.cfg.SASLPass)
+			_ = c.SendRaw("PRIVMSG NickServ :IDENTIFY " + identifyPass)
 		}
 		_ = c.JoinChannels()
 	}

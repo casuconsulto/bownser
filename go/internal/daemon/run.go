@@ -21,6 +21,11 @@ func (d *Daemon) Start() {
 
 	d.logf("Starting IRC Bouncer Daemon...")
 	d.sendQueue.Start()
+	for _, child := range d.children {
+		if child.enabled {
+			child.sendQueue.Start()
+		}
+	}
 	if d.drive != nil {
 		d.drive.Start()
 	}
@@ -30,6 +35,18 @@ func (d *Daemon) Start() {
 	d.replayPending()
 	d.wg.Add(5)
 	go func() { defer d.wg.Done(); d.supervisorLoop(ctx) }()
+	for _, child := range d.children {
+		if !child.enabled {
+			d.logf("user %s@%s disabled by config; supervisor not started",
+				child.userName(), child.serverLabel())
+			continue
+		}
+		d.wg.Add(1)
+		go func(child *Daemon) {
+			defer d.wg.Done()
+			child.supervisorLoop(ctx)
+		}(child)
+	}
 	go func() { defer d.wg.Done(); d.flushLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.outboxLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.heartbeatLoop(ctx) }()
@@ -69,6 +86,12 @@ func (d *Daemon) Stop() {
 	d.stopAI()
 
 	d.sendQueue.Stop()
+	for _, child := range d.children {
+		if child.enabled {
+			child.sendQueue.Stop()
+		}
+		child.burst.FlushAll()
+	}
 	d.burst.FlushAll()
 
 	d.logf("Performing final flush of inbound events...")
@@ -82,6 +105,11 @@ func (d *Daemon) Stop() {
 		d.outboxStore.Close()
 	}
 	d.client.Disconnect()
+	for _, child := range d.children {
+		if child.enabled {
+			child.client.Disconnect()
+		}
+	}
 	d.logf("IRC Bouncer Daemon stopped cleanly.")
 }
 

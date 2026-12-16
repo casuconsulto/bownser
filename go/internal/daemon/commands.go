@@ -362,7 +362,7 @@ func (d *Daemon) publishSystemRow(channel, text string) {
 		TS:      float64(time.Now().UnixNano()) / 1e9,
 		Type:    "system",
 		Channel: channel,
-		Nick:    d.cfg.IRCServer,
+		Nick:    d.serverLabel(),
 		Target:  channel,
 		Text:    text,
 	}
@@ -497,7 +497,7 @@ func (d *Daemon) slashToMessage(mid, channel, action, arg string) *sendqueue.Mes
 			return nil
 		}
 	}
-	msg, err := d.executeControl(mid, target, action, arg, "oz")
+	msg, err := d.executeControl(mid, target, action, arg, d.userName())
 	if err != nil {
 		d.publishSystemRow(channel, err.Error())
 		d.handleAck([]string{mid})

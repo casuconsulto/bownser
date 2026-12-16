@@ -33,8 +33,10 @@ func (d *Daemon) openOutboxStore() {
 		path = filepath.Join(dir, "outbox-journal.ndjson")
 	}
 	store, err := outboxstore.Open(path, outboxstore.Options{
-		MaxPending: d.cfg.OutboxMaxPending,
-		Logf:       d.logf,
+		MaxPending:    d.cfg.OutboxMaxPending,
+		PrimaryUser:   d.primaryUser(),
+		PrimaryServer: d.cfg.IRCServer,
+		Logf:          d.logf,
 	})
 	if err != nil {
 		d.logf("outbox journal: open %s failed: %v; continuing "+
@@ -48,19 +50,28 @@ func (d *Daemon) openOutboxStore() {
 }
 
 // handleMarkRead journals a read marker before apiserver
-// broadcasts it (f21 deferral). store nil = in-memory only.
-func (d *Daemon) handleMarkRead(conversation, eventID string) error {
-	if d.outboxStore == nil {
-		return nil
+// broadcasts it (f21 deferral, f27 per-user). returns the
+// canonical final-shape conversation id. store nil = in-memory.
+func (d *Daemon) handleMarkRead(user, conversation, eventID string) (string, error) {
+	sess, channel, err := d.rootDaemon().resolveConversation(conversation)
+	if err != nil {
+		return "", err
 	}
-	return d.outboxStore.MarkRead(conversation, eventID)
+	if sess.userName() != user && user != "machine" {
+		return "", errForbiddenConversation
+	}
+	canonical := sess.conversationID(channel)
+	if d.rootDaemon().outboxStore == nil {
+		return canonical, nil
+	}
+	return canonical, d.rootDaemon().outboxStore.MarkRead(sess.userName(), canonical, eventID)
 }
 
-func (d *Daemon) initialMarkRead() map[string]string {
+func (d *Daemon) initialMarkRead() map[string]map[string]string {
 	if d.outboxStore == nil {
 		return nil
 	}
-	return d.outboxStore.MarkReads()
+	return d.outboxStore.AllMarkReads()
 }
 
 // claimInFlight atomically marks dispatched; false = already
@@ -95,6 +106,13 @@ func (d *Daemon) handleSendFail(msg sendqueue.Message) {
 // sent (republish sent / kv-ack without resending). error =
 // refused (queue full / journal write failed), nothing sent.
 func (d *Daemon) submitPersisted(item outboxstore.Item) error {
+	d = d.rootDaemon() // journal lives on the root (f27)
+	if item.User == "" {
+		item.User = d.primaryUser()
+	}
+	if item.Server == "" {
+		item.Server = d.cfg.IRCServer
+	}
 	if d.outboxStore != nil {
 		res, err := d.outboxStore.Enqueue(item)
 		if err != nil {
@@ -102,8 +120,8 @@ func (d *Daemon) submitPersisted(item outboxstore.Item) error {
 		}
 		switch res {
 		case outboxstore.DuplicateAcked:
-			if item.Source == "ws" {
-				d.apiServer.PublishSendState(item.ClientID, "sent")
+			if item.Source == "ws" || item.Source == "api" {
+				d.apiServer.PublishSendStateFor(item.User, item.ClientID, "sent")
 			} else {
 				// journal ack landed earlier, kv ack didn't:
 				// ack kv now, never resend
@@ -120,20 +138,42 @@ func (d *Daemon) submitPersisted(item outboxstore.Item) error {
 	return nil
 }
 
-// dispatch routes a persisted item through submitOutbound
-// (slash commands consumed, f7 pacing/sanitization/echo).
-// already-dispatched items are skipped; send_state queued
-// publishes before dispatch so lifecycle order is
-// queued -> sent even when the queue drains instantly.
+// dispatch routes a persisted item to its (user, server)
+// session (f27 outbox routing by namespace). a missing or
+// disabled session leaves the item journaled — never sent on
+// the wrong connection, never dropped.
 func (d *Daemon) dispatch(item outboxstore.Item) {
+	root := d.rootDaemon()
+	user := item.User
+	if user == "" {
+		user = root.primaryUser()
+	}
+	sess := root.sessionFor(user, item.Server)
+	if sess == nil {
+		root.logf("outbox: no session for %s@%s; item %s stays queued",
+			user, item.Server, item.ID)
+		return
+	}
+	if !sess.enabled {
+		return // disabled user: stays journaled until f28 enables
+	}
+	sess.dispatchLocal(item)
+}
+
+// dispatchLocal routes a persisted item through submitOutbound
+// (slash commands consumed, f7 pacing/sanitization/echo) on
+// this session. already-dispatched items are skipped;
+// send_state queued publishes before dispatch so lifecycle
+// order is queued -> sent even when the queue drains instantly.
+func (d *Daemon) dispatchLocal(item outboxstore.Item) {
 	if !d.claimInFlight(item.ID) {
-		if item.Source == "ws" {
-			d.apiServer.PublishSendState(item.ClientID, "queued")
+		if item.Source == "ws" || item.Source == "api" {
+			d.apiServer.PublishSendStateFor(d.userName(), item.ClientID, "queued")
 		}
 		return
 	}
-	if item.Source == "ws" {
-		d.apiServer.PublishSendState(item.ClientID, "queued")
+	if item.Source == "ws" || item.Source == "api" {
+		d.apiServer.PublishSendStateFor(d.userName(), item.ClientID, "queued")
 	}
 	if item.Kind == "control" {
 		action, _ := item.Raw["action"].(string)
@@ -147,12 +187,18 @@ func (d *Daemon) dispatch(item outboxstore.Item) {
 			return
 		}
 		if msg != nil {
+			msg.Source = "command" // f33: slash/control-generated
+			msg.User, msg.Server = d.userName(), d.serverLabel()
 			d.sendQueue.Enqueue(*msg)
 		}
 		return
 	}
 	if msg := d.submitOutbound(item.ID, item.Channel, item.Text,
 		item.Kind, item.TS, item.Raw); msg != nil {
+		if msg.Source == "" {
+			msg.Source = item.Source // ws|kv|api (f33)
+		}
+		msg.User, msg.Server = d.userName(), d.serverLabel()
 		d.sendQueue.Enqueue(*msg)
 	}
 }
@@ -186,10 +232,21 @@ func (d *Daemon) retryLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if d.outboxStore == nil || !d.connectedFn() {
+			if d.outboxStore == nil {
 				continue
 			}
 			for _, item := range d.outboxStore.Pending() {
+				// per-session gate: one user's down socket
+				// never blocks another's redispatch (f27)
+				user := item.User
+				if user == "" {
+					user = d.primaryUser()
+				}
+				sess := d.sessionFor(user, item.Server)
+				if sess == nil || !sess.enabled ||
+					sess.connectedFn == nil || !sess.connectedFn() {
+					continue
+				}
 				d.dispatch(item)
 			}
 		}
@@ -200,14 +257,15 @@ func (d *Daemon) retryLoop(ctx context.Context) {
 // failure logs and continues: the item will replay after
 // restart (duplicate, at-least-once) rather than wedge.
 func (d *Daemon) journalAck(ids []string) {
-	if d.outboxStore == nil {
+	store := d.rootDaemon().outboxStore
+	if store == nil {
 		return
 	}
 	for _, id := range ids {
 		if id == "" {
 			continue
 		}
-		if err := d.outboxStore.Ack(id); err != nil {
+		if err := store.Ack(id); err != nil {
 			d.logf("outbox journal: ack %s failed: %v "+
 				"(will replay after restart)", id, err)
 		}

@@ -20,8 +20,9 @@ import (
 
 var wsSeq atomic.Uint64
 
+// conversationID is the f27 final shape for this session.
 func (d *Daemon) conversationID(channel string) string {
-	return "irc:" + d.cfg.IRCServer + ":" + channel
+	return "irc:" + d.userName() + ":" + d.serverLabel() + ":" + channel
 }
 
 // publishEvent mirrors an ingest-bound event to ws subscribers.
@@ -62,35 +63,60 @@ func (d *Daemon) publishUsers(channel string) {
 	}
 }
 
-// parseConversation validates irc:<server>:<channel> against
-// this daemon's server (f25 multi-server routes by server then).
+// parseConversation validates an id against this session:
+// final shape irc:<user>:<server>:<channel>, plus the pre-f27
+// alias irc:<server>:<channel> on the primary session only
+// (hardchats ui / journal / markers migrate without loss).
 func (d *Daemon) parseConversation(id string) (string, error) {
-	prefix := "irc:" + d.cfg.IRCServer + ":"
-	if !strings.HasPrefix(id, prefix) {
-		return "", fmt.Errorf("unknown conversation %q", id)
+	prefix := "irc:" + d.userName() + ":" + d.serverLabel() + ":"
+	if strings.HasPrefix(id, prefix) {
+		channel := strings.TrimPrefix(id, prefix)
+		if channel == "" || strings.ContainsAny(channel, " \r\n\x00") {
+			return "", errors.New("bad channel in conversation id")
+		}
+		return channel, nil
 	}
-	channel := strings.TrimPrefix(id, prefix)
-	if channel == "" || strings.ContainsAny(channel, " \r\n\x00") {
-		return "", errors.New("bad channel in conversation id")
+	if !d.isChild {
+		legacy := "irc:" + d.cfg.IRCServer + ":"
+		if strings.HasPrefix(id, legacy) {
+			channel := strings.TrimPrefix(id, legacy)
+			if channel == "" || strings.ContainsAny(channel, " \r\n\x00") {
+				return "", errors.New("bad channel in conversation id")
+			}
+			return channel, nil
+		}
 	}
-	return channel, nil
+	return "", fmt.Errorf("unknown conversation %q", id)
 }
 
 func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
-	channel, err := d.parseConversation(cmd.Conversation)
+	root := d.rootDaemon()
+	sess, channel, err := root.resolveConversation(cmd.Conversation)
 	if err != nil {
 		return err
+	}
+	user := cmd.User
+	if user == "" {
+		user = root.primaryUser()
+	}
+	// f27 isolation: a session token acts only as its own user
+	// (machine excepted, operator tooling).
+	if user != "machine" && user != sess.userName() {
+		return errForbiddenConversation
+	}
+	if !sess.enabled {
+		return fmt.Errorf("user %s is disabled", sess.userName())
 	}
 	clientID := cmd.ClientID
 	if clientID == "" {
 		clientID = fmt.Sprintf("srv-%d", wsSeq.Add(1))
 	}
-	mid := "ws:" + clientID
-	d.touchActivity()
-	user := cmd.User
-	if user == "" {
-		user = "oz"
+	source := cmd.Source
+	if source == "" {
+		source = "ws"
 	}
+	mid := source + ":" + clientID
+	sess.touchActivity()
 
 	// f22: journal (fsync) before dispatch; submitPersisted
 	// publishes send_state queued, dedupes by client_id, and
@@ -98,8 +124,9 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 	// envelope apiserver sends after this returns now means
 	// persisted, not just accepted.
 	item := outboxstore.Item{
-		ID: mid, Source: "ws", ClientID: clientID, Channel: channel,
-		Raw: map[string]any{"user": user},
+		ID: mid, Source: source, ClientID: clientID, Channel: channel,
+		User: sess.userName(), Server: sess.serverLabel(),
+		Raw: map[string]any{"user": sess.userName()},
 	}
 	switch cmd.Type {
 	case "message":
@@ -112,14 +139,14 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 		}
 		item.Text, item.Kind = cmd.Text, kind
 		if !isChannelName(channel) && (kind == "privmsg" || kind == "message") {
-			d.uiConvAdd(channel) // sending a dm opens it (kv parity)
+			sess.uiConvAdd(channel) // sending a dm opens it (kv parity)
 		}
 	case "control":
 		// f32: validate before journaling so the client gets the
 		// error synchronously; dispatch re-validates + applies
 		// side effects (whois waits, ui list) at send time, so a
 		// journal replay after restart behaves the same.
-		if _, err := d.buildControl(mid, channel, cmd.Action, cmd.Text, user); err != nil {
+		if _, err := sess.buildControl(mid, channel, cmd.Action, cmd.Text, sess.userName()); err != nil {
 			return err
 		}
 		item.Kind, item.Text = "control", cmd.Text
@@ -127,5 +154,5 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 	default:
 		return fmt.Errorf("unknown command type %q", cmd.Type)
 	}
-	return d.submitPersisted(item)
+	return root.submitPersisted(item)
 }

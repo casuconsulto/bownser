@@ -228,13 +228,13 @@ func TestMarkReadPersistsAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	d1, _, _ := daemonInDir(t, dir, nil)
 	conv := "irc:" + d1.cfg.IRCServer + ":#tcpdirect"
-	if err := d1.handleMarkRead(conv, "ev-42"); err != nil {
+	if _, err := d1.handleMarkRead("oz", conv, "ev-42"); err != nil {
 		t.Fatal(err)
 	}
 	d1.outboxStore.Close()
 
 	d2, _, _ := daemonInDir(t, dir, nil)
-	if got := d2.apiServer.MarkRead(conv); got != "ev-42" {
+	if got := d2.apiServer.MarkRead("oz", conv); got != "ev-42" {
 		t.Fatalf("hello marker after restart = %q", got)
 	}
 }

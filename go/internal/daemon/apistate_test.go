@@ -12,7 +12,7 @@ func TestAPIConversationsNamespaced(t *testing.T) {
 		IRCChannels: []string{"#tcpdirect"},
 	}})
 	convs := d.Conversations()
-	if len(convs) != 1 || convs[0].ID != "irc:irc.example:#tcpdirect" {
+	if len(convs) != 1 || convs[0].ID != "irc:oz:irc.example:#tcpdirect" {
 		t.Fatalf("conversations %+v", convs)
 	}
 	if st := d.Status(); st.Nick != "oz" || st.Server != "irc.example" {

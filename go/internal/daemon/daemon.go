@@ -6,6 +6,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/ozmos343/bownser/go/internal/irc"
 	"github.com/ozmos343/bownser/go/internal/outboxstore"
 	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/ozmos343/bownser/go/internal/sentledger"
 )
 
 // API is the hardchats api surface the daemon uses. the real
@@ -64,11 +66,22 @@ type Options struct {
 }
 
 type Daemon struct {
-	cfg    config.Config
-	api    API
-	outbox API
-	logf   func(format string, args ...any)
-	opts   Options
+	cfg config.Config
+	// f27: sessionUser/serverName identify this (user, server)
+	// session; empty = primary user on cfg.IRCServer. root is
+	// the primary daemon owning shared api/outbox/ledger;
+	// nil = self. children are additional sessions.
+	sessionUser string
+	serverName  string
+	enabled     bool
+	isChild     bool
+	root        *Daemon
+	children    []*Daemon
+	ledger      *sentledger.Ledger
+	api         API
+	outbox      API
+	logf        func(format string, args ...any)
+	opts        Options
 
 	apiServer *apiserver.Server
 	// f22 persistent outbox journal; nil = disabled/unavailable
@@ -120,6 +133,23 @@ type Daemon struct {
 	aiWG      sync.WaitGroup
 }
 
+// primaryUser is the legacy-config user (f27 user one).
+func (d *Daemon) primaryUser() string {
+	if d.cfg.PrimaryUser != "" {
+		return d.cfg.PrimaryUser
+	}
+	return "oz"
+}
+
+// userName is this daemon session's user. the primary daemon is
+// the primary user; f27 child sessions override via sessionUser.
+func (d *Daemon) userName() string {
+	if d.sessionUser != "" {
+		return d.sessionUser
+	}
+	return d.primaryUser()
+}
+
 func New(opts Options) *Daemon {
 	cfg := opts.Config
 	logf := opts.Logf
@@ -130,6 +160,7 @@ func New(opts Options) *Daemon {
 		cfg:       cfg,
 		logf:      logf,
 		opts:      opts,
+		enabled:   true,
 		state:     channelstate.New(cfg.IRCNick),
 		bufferCap: cfg.MaxIngestBufferSize,
 		lastAct:   time.Now(),
@@ -175,6 +206,7 @@ func New(opts Options) *Daemon {
 	d.initSendQueue()
 	d.initArchive()
 	d.openOutboxStore()
+	d.openLedger()
 	d.loadUIConversations()
 	// f20/f21 api server exists from construction so publish
 	// points never nil-check transport state; listener itself
@@ -188,11 +220,53 @@ func New(opts Options) *Daemon {
 		OnCommand:       d.handlePubsubCommand,
 		InitialMarkRead: d.initialMarkRead(),
 		OnMarkRead:      d.handleMarkRead,
-		// f23: nil when ARCHIVE_TOKEN unset (503, labeled)
-		Archive: apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, d.parseConversation),
-		Logf:    logf,
+		// f23: nil when ARCHIVE_TOKEN unset (503, labeled);
+		// f27 wrapper scopes by conversation owner.
+		Archive: daemonArchive{root: d, client: apiserver.NewArchiveClient(
+			cfg.ArchiveBase, cfg.ArchiveToken, d.archiveResolve)},
+		// f27 auth scoping + f33 ledger query
+		UserTokens:    d.userTokens(),
+		PrimaryUser:   d.primaryUser(),
+		PrimaryServer: cfg.IRCServer,
+		KnownUsers:    d.knownUsersPreChildren(),
+		Ledger:        d.ledger,
+		Logf:          logf,
 	})
+	d.buildChildren()
+	// children exist now: refresh publish fan-out user list
+	d.apiServer.SetKnownUsers(d.knownUsers())
 	return d
+}
+
+// knownUsersPreChildren: users from config before sessions are
+// built (api server construction order).
+func (d *Daemon) knownUsersPreChildren() []string {
+	out := []string{d.primaryUser()}
+	for _, u := range d.cfg.Users {
+		found := false
+		for _, existing := range out {
+			if existing == u.Name {
+				found = true
+			}
+		}
+		if !found {
+			out = append(out, u.Name)
+		}
+	}
+	return out
+}
+
+// archiveResolve maps a primary conversation id (final or
+// alias) to the archive service channel key.
+func (d *Daemon) archiveResolve(conversation string) (string, error) {
+	sess, channel, err := d.resolveConversation(conversation)
+	if err != nil {
+		return "", err
+	}
+	if sess.isChild {
+		return "", fmt.Errorf("unknown conversation %q", conversation)
+	}
+	return channel, nil
 }
 
 func (d *Daemon) newBurst() *burst.Manager {
@@ -318,6 +392,9 @@ func (d *Daemon) appendToIngest(events []*irc.Event) {
 			d.recordRecent(conv, ev)
 		}
 		d.publishEvent(ev)
+	}
+	if d.isChild {
+		return // f27: child traffic never enters oz's kv namespace
 	}
 	d.bufferMu.Lock()
 	for _, ev := range ingestEvents {

@@ -40,6 +40,7 @@ func (d *Daemon) initSendQueue() {
 		OnAck:  d.handleAck,
 		OnFail: d.handleSendFail,
 		OnEcho: d.handleOutboundEcho,
+		OnSent: d.handleSentLedger, // f33 ack seam
 		Logf:   d.logf,
 	})
 }
@@ -57,17 +58,20 @@ func (d *Daemon) handleAck(ids []string) {
 	d.journalAck(ids)
 	var kvIDs []string
 	for _, id := range ids {
-		if strings.HasPrefix(id, "ws:") {
+		if strings.HasPrefix(id, "ws:") || strings.HasPrefix(id, "api:") {
 			if d.apiServer != nil {
-				d.apiServer.PublishSendState(strings.TrimPrefix(id, "ws:"), "sent")
+				clientID := strings.TrimPrefix(
+					strings.TrimPrefix(id, "ws:"), "api:")
+				d.apiServer.PublishSendStateFor(d.userName(), clientID, "sent")
 			}
 		} else {
 			kvIDs = append(kvIDs, id)
 		}
 	}
 	success := true
-	if len(kvIDs) > 0 {
-		success = d.api.Ack(kvIDs)
+	if len(kvIDs) > 0 && !d.isChild {
+		// kv ack is the primary user's transport (f27)
+		success = d.rootDaemon().api.Ack(kvIDs)
 	}
 	d.inFlightMu.Lock()
 	for _, mid := range ids {
@@ -107,7 +111,7 @@ func (d *Daemon) handleOutboundEcho(msg sendqueue.Message, line string) {
 		TS:      now,
 		Type:    echoType,
 		Channel: msg.Channel,
-		Nick:    d.cfg.IRCNick,
+		Nick:    d.client.Nick(),
 		Target:  msg.Channel,
 		Text:    msg.Text,
 		Echo:    true,
@@ -116,6 +120,9 @@ func (d *Daemon) handleOutboundEcho(msg sendqueue.Message, line string) {
 	d.logNDJSON(echo)
 	d.recordRecent(msg.Channel, echo)
 	d.publishEvent(echo)
+	if d.isChild {
+		return // f27: child echo never enters oz's kv ingest
+	}
 	d.bufferMu.Lock()
 	if len(d.buffer) >= d.bufferCap {
 		d.buffer = d.buffer[1:]
@@ -224,6 +231,7 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 		err := d.submitPersisted(outboxstore.Item{
 			ID: item.ID, Source: "kv", Channel: item.Channel,
 			Text: item.Text, Kind: item.Kind, TS: item.TS, Raw: item.Raw,
+			User: d.primaryUser(), Server: d.cfg.IRCServer,
 		})
 		if err != nil {
 			d.logf("outbox: item %s not accepted (%v); left in kv", item.ID, err)
@@ -251,7 +259,9 @@ func (d *Daemon) submitOutbound(mid, channel, text, kind string, ts *float64, ra
 	// the ui sends kind "message" for normal chat lines;
 	// anything else (action/join/part/raw) is never a command.
 	if kind == "privmsg" || kind == "message" {
-		if _, isNP := parseNPCommand(text); isNP {
+		// /np + /ai are oz-session features; on a child session
+		// the same text is ordinary chat (f27; /ai shim is f30).
+		if _, isNP := parseNPCommand(text); isNP && !d.isChild {
 			go d.handleNPCommand(mid, channel, text)
 			return nil
 		}
@@ -272,11 +282,15 @@ func (d *Daemon) submitOutbound(mid, channel, text, kind string, ts *float64, ra
 			}
 		}
 		if action, arg, ok := parseSlashCommand(text); ok {
-			return d.slashToMessage(mid, channel, action, arg)
+			msg := d.slashToMessage(mid, channel, action, arg)
+			if msg != nil && msg.Source == "" {
+				msg.Source = "command" // f33
+			}
+			return msg
 		}
 		// /ai is consumed too: relayed to a tacitus worker via
 		// bidipoqo, never sent to irc as chat
-		if _, isAI := aicommand.Parse(text); isAI {
+		if _, isAI := aicommand.Parse(text); isAI && !d.isChild {
 			if !d.spawnAI(func(ctx context.Context) {
 				d.handleAICommand(mid, channel, text)
 			}) {
