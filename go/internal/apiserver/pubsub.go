@@ -481,6 +481,12 @@ func (s *Server) wsReader(c *wsClientConn) {
 					Error: "forbidden"})
 				continue
 			}
+			// f29 per-user flood cap, shared with the api path
+			if ok, _ := s.allowUserPublish(c.user, msg.Type == "control"); !ok {
+				s.sendEnv(c, envelope{Type: "error", ClientID: msg.ClientID,
+					Error: "rate limited (per-user flood cap)"})
+				continue
+			}
 			if s.opts.OnCommand == nil {
 				s.sendEnv(c, envelope{Type: "error", ClientID: msg.ClientID,
 					Error: "publishing not wired"})

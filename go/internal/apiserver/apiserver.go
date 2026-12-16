@@ -152,6 +152,14 @@ type Options struct {
 	PublishLimitPerMinute int
 	// f23 history/search backend; nil = 503 archive unavailable.
 	Archive Archive
+	// f29 kill switch: OnUserState flips a child user
+	// enabled/disabled (oz/machine only, enforced here and in
+	// the daemon). nil = 503.
+	OnUserState func(actor, user string, enabled bool) error
+	// f29 per-user flood caps (api + ws publishes); zero =
+	// defaults (send 60/min, control 20/min).
+	SendLimitPerMinute    int
+	ControlLimitPerMinute int
 	// SessionUser is the user a passcode-session token acts as
 	// (f32 per-user control shape; f27 maps tokens to users).
 	// zero = "oz". machine bearer acts as "machine".
@@ -217,6 +225,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /search", s.authed(s.handleSearch))
 	mux.HandleFunc("GET /recent", s.authed(s.handleRecent))
 	mux.HandleFunc("POST /send", s.authed(s.handleSend))
+	mux.HandleFunc("POST /join", s.authed(s.handleJoinPart("join")))
+	mux.HandleFunc("POST /part", s.authed(s.handleJoinPart("part")))
+	mux.HandleFunc("POST /user-state", s.authed(s.handleUserState))
 	mux.HandleFunc("GET /sent-ledger", s.authed(s.handleSentLedger))
 	mux.HandleFunc("GET /ws", s.authed(s.handleWS))
 	// everything else: auth first, then 404 (no route oracle).
@@ -652,6 +663,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.authorizeConversation(user, body.Conversation) {
 		forbidden(w)
+		return
+	}
+	if ok, retry := s.allowUserPublish(user, false); !ok {
+		rateLimited(w, retry)
 		return
 	}
 	if s.opts.OnCommand == nil {
