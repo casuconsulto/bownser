@@ -181,13 +181,13 @@ func TestOverflowRefusesNeverDrops(t *testing.T) {
 
 func TestMarkReadPersists(t *testing.T) {
 	s, path := openTemp(t, Options{})
-	if err := s.MarkRead("irc:srv:#c", "ev-9"); err != nil {
+	if err := s.MarkRead("", "irc:srv:#c", "ev-9"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkRead("irc:srv:#c", "ev-12"); err != nil {
+	if err := s.MarkRead("", "irc:srv:#c", "ev-12"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkRead("irc:srv:#d", "ev-3"); err != nil {
+	if err := s.MarkRead("", "irc:srv:#d", "ev-3"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -196,7 +196,7 @@ func TestMarkReadPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	mr := s2.MarkReads()
+	mr := s2.MarkReads("")
 	if mr["irc:srv:#c"] != "ev-12" || mr["irc:srv:#d"] != "ev-3" || len(mr) != 2 {
 		t.Fatalf("mark reads = %v", mr)
 	}
@@ -210,7 +210,7 @@ func TestCompactionKeepsLiveState(t *testing.T) {
 		s.Ack(id)
 	}
 	s.Enqueue(item("ws:live", "#c", "still here"))
-	s.MarkRead("irc:srv:#c", "ev-1")
+	s.MarkRead("", "irc:srv:#c", "ev-1")
 	s.Close()
 
 	info, err := os.Stat(path)
@@ -229,8 +229,8 @@ func TestCompactionKeepsLiveState(t *testing.T) {
 	if len(s2.Pending()) != 1 || s2.Pending()[0].ID != "ws:live" {
 		t.Fatalf("pending after compaction = %+v", s2.Pending())
 	}
-	if s2.MarkReads()["irc:srv:#c"] != "ev-1" {
-		t.Fatalf("marker lost in compaction: %v", s2.MarkReads())
+	if s2.MarkReads("")["irc:srv:#c"] != "ev-1" {
+		t.Fatalf("marker lost in compaction: %v", s2.MarkReads(""))
 	}
 	// recent tombstones survive compaction
 	if res, _ := s2.Enqueue(item("ws:mt", "#c", "x")); res != DuplicateAcked {
@@ -259,5 +259,72 @@ func TestAckUnknownIDIsNoop(t *testing.T) {
 	}
 	if len(s.Pending()) != 0 {
 		t.Fatal("phantom pending")
+	}
+}
+
+// f27: read markers are per-user; pre-f27 journal records
+// (conversation irc:<server>:<channel>, no user) migrate to the
+// primary user under the final id shape, no loss.
+func TestMarkReadPerUserAndLegacyMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.ndjson")
+	opts := Options{PrimaryUser: "oz", PrimaryServer: "ircd.chat"}
+	s, err := Open(path, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// simulate a pre-f27 record by writing through the legacy
+	// shape: user "" + old conversation id
+	if err := s.MarkRead("", "irc:ircd.chat:#tcpdirect", "ev-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkRead("tacitus", "irc:tacitus:ircd.chat:#tcpdirect", "ev-t"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkRead("oz", "irc:oz:ircd.chat:#tcpdirect", "ev-new"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s2, err := Open(path, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if got := s2.MarkReads("oz")["irc:oz:ircd.chat:#tcpdirect"]; got != "ev-new" {
+		t.Fatalf("oz marker = %q, want ev-new (legacy migrated then overwritten)", got)
+	}
+	if got := s2.MarkReads("tacitus")["irc:tacitus:ircd.chat:#tcpdirect"]; got != "ev-t" {
+		t.Fatalf("tacitus marker = %q", got)
+	}
+	if len(s2.MarkReads("oz")) != 1 || len(s2.MarkReads("tacitus")) != 1 {
+		t.Fatalf("marker isolation wrong: oz=%v tacitus=%v",
+			s2.MarkReads("oz"), s2.MarkReads("tacitus"))
+	}
+	all := s2.AllMarkReads()
+	if all["oz"]["irc:oz:ircd.chat:#tcpdirect"] != "ev-new" ||
+		all["tacitus"]["irc:tacitus:ircd.chat:#tcpdirect"] != "ev-t" {
+		t.Fatalf("AllMarkReads wrong: %v", all)
+	}
+}
+
+// f27: pending items carry user+server routing; legacy items
+// without them default to primary at read time via NormalizeItem.
+func TestItemUserServerRouting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.ndjson")
+	s, err := Open(path, Options{PrimaryUser: "oz", PrimaryServer: "ircd.chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Enqueue(Item{ID: "ws:t1", Source: "ws", User: "tacitus",
+		Server: "ircd.chat", Channel: "#hardchats-test", Text: "hi", Kind: "privmsg"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Enqueue(Item{ID: "kv1", Source: "kv",
+		Channel: "#tcpdirect", Text: "legacy", Kind: "privmsg"}); err != nil {
+		t.Fatal(err)
+	}
+	pending := s.Pending()
+	if pending[0].User != "tacitus" || pending[1].User != "oz" || pending[1].Server != "ircd.chat" {
+		t.Fatalf("routing defaults wrong: %+v", pending)
 	}
 }

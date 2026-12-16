@@ -41,6 +41,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -49,8 +50,13 @@ import (
 // kv-sourced items. Seq is journal order (per-conversation
 // ordering falls out of global order).
 type Item struct {
-	ID       string         `json:"id"`
-	Source   string         `json:"source"` // ws | kv
+	ID     string `json:"id"`
+	Source string `json:"source"` // ws | kv | api
+	// f27 routing: which (user, server) connection sends this.
+	// empty in pre-f27 journal records = primary user/server,
+	// filled by normalizeItem on read.
+	User     string         `json:"user,omitempty"`
+	Server   string         `json:"server,omitempty"`
 	ClientID string         `json:"client_id,omitempty"`
 	Channel  string         `json:"channel"`
 	Text     string         `json:"text"`
@@ -69,7 +75,12 @@ type Options struct {
 	CompactBytes int64
 	// Tombstones bounds remembered acked ids; zero = 1000.
 	Tombstones int
-	Logf       func(format string, args ...any)
+	// f27: legacy records (no user; mark_read conversation in
+	// pre-f27 irc:<server>:<channel> shape) belong to the
+	// primary user. PrimaryUser zero = "oz".
+	PrimaryUser   string
+	PrimaryServer string
+	Logf          func(format string, args ...any)
 }
 
 var ErrFull = errors.New("outbox queue full")
@@ -87,6 +98,7 @@ type record struct {
 	Op           string `json:"op"` // enqueue | ack | mark_read | tombstone
 	Item         *Item  `json:"item,omitempty"`
 	ID           string `json:"id,omitempty"`
+	User         string `json:"user,omitempty"` // f27 mark_read owner
 	Conversation string `json:"conversation,omitempty"`
 	EventID      string `json:"event_id,omitempty"`
 }
@@ -107,7 +119,7 @@ type Store struct {
 	order     []string // pending ids in seq order
 	acked     map[string]bool
 	ackedRing []string
-	markRead  map[string]string
+	markRead  map[string]map[string]string // user -> conversation -> event id (f27)
 	nextSeq   uint64
 	bytes     int64 // journal size, for compaction trigger
 	dead      int   // records no longer contributing to live state
@@ -123,6 +135,9 @@ func Open(path string, opts Options) (*Store, error) {
 	if opts.Tombstones <= 0 {
 		opts.Tombstones = 1000
 	}
+	if opts.PrimaryUser == "" {
+		opts.PrimaryUser = "oz"
+	}
 	logf := opts.Logf
 	if logf == nil {
 		logf = log.Printf
@@ -135,7 +150,7 @@ func Open(path string, opts Options) (*Store, error) {
 	s := &Store{
 		path: path, opts: opts, logf: logf,
 		pending: map[string]*Item{}, acked: map[string]bool{},
-		markRead: map[string]string{}, nextSeq: 1,
+		markRead: map[string]map[string]string{}, nextSeq: 1,
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -241,11 +256,46 @@ func (s *Store) apply(rec record) {
 	case "tombstone":
 		s.rememberAcked(rec.ID)
 	case "mark_read":
-		if _, existed := s.markRead[rec.Conversation]; existed {
+		user, conv := s.normalizeMarker(rec.User, rec.Conversation)
+		if s.markRead[user] == nil {
+			s.markRead[user] = map[string]string{}
+		}
+		if _, existed := s.markRead[user][conv]; existed {
 			s.dead++
 		}
-		s.markRead[rec.Conversation] = rec.EventID
+		s.markRead[user][conv] = rec.EventID
 	}
+}
+
+// normalizeMarker maps a stored marker to (user, final-shape
+// conversation). pre-f27 records carry no user and the old
+// irc:<server>:<channel> id: they are the primary user's, and
+// the id rewrites to irc:<primary>:<server>:<channel> when the
+// server segment matches the primary server (alias migration,
+// no marker loss). other shapes pass through untouched.
+func (s *Store) normalizeMarker(user, conv string) (string, string) {
+	if user == "" {
+		user = s.opts.PrimaryUser
+	}
+	if user == s.opts.PrimaryUser && s.opts.PrimaryServer != "" {
+		prefix := "irc:" + s.opts.PrimaryServer + ":"
+		if strings.HasPrefix(conv, prefix) {
+			conv = "irc:" + user + ":" + s.opts.PrimaryServer + ":" +
+				strings.TrimPrefix(conv, prefix)
+		}
+	}
+	return user, conv
+}
+
+// normalizeItem fills f27 routing defaults on a legacy item.
+func (s *Store) normalizeItem(it Item) Item {
+	if it.User == "" {
+		it.User = s.opts.PrimaryUser
+	}
+	if it.Server == "" {
+		it.Server = s.opts.PrimaryServer
+	}
+	return it
 }
 
 func (s *Store) removePending(id string) {
@@ -331,10 +381,11 @@ func (s *Store) Ack(id string) error {
 	return nil
 }
 
-func (s *Store) MarkRead(conversation, eventID string) error {
+func (s *Store) MarkRead(user, conversation, eventID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec := record{V: 1, Op: "mark_read",
+	user, conversation = s.normalizeMarker(user, conversation)
+	rec := record{V: 1, Op: "mark_read", User: user,
 		Conversation: conversation, EventID: eventID}
 	if err := s.append(rec); err != nil {
 		return err
@@ -350,7 +401,7 @@ func (s *Store) Pending() []Item {
 	defer s.mu.Unlock()
 	out := make([]Item, 0, len(s.order))
 	for _, id := range s.order {
-		out = append(out, *s.pending[id])
+		out = append(out, s.normalizeItem(*s.pending[id]))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
 	return out
@@ -364,7 +415,7 @@ func (s *Store) Get(id string) (Item, bool) {
 	if !ok {
 		return Item{}, false
 	}
-	return *it, true
+	return s.normalizeItem(*it), true
 }
 
 func (s *Store) PendingCount() int {
@@ -373,12 +424,32 @@ func (s *Store) PendingCount() int {
 	return len(s.pending)
 }
 
-func (s *Store) MarkReads() map[string]string {
+// MarkReads returns one user's markers ("" = primary).
+func (s *Store) MarkReads(user string) map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[string]string, len(s.markRead))
-	for k, v := range s.markRead {
+	if user == "" {
+		user = s.opts.PrimaryUser
+	}
+	out := make(map[string]string, len(s.markRead[user]))
+	for k, v := range s.markRead[user] {
 		out[k] = v
+	}
+	return out
+}
+
+// AllMarkReads returns every user's markers (apiserver hello
+// seeding; each connection only ever sees its own).
+func (s *Store) AllMarkReads() map[string]map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]map[string]string, len(s.markRead))
+	for user, markers := range s.markRead {
+		cp := make(map[string]string, len(markers))
+		for k, v := range markers {
+			cp[k] = v
+		}
+		out[user] = cp
 	}
 	return out
 }
@@ -398,7 +469,11 @@ func (s *Store) Close() error {
 // is big and mostly dead. failure logs and keeps the old journal
 // (compaction is hygiene, never correctness).
 func (s *Store) maybeCompactLocked() {
-	live := len(s.pending) + len(s.markRead) + len(s.ackedRing)
+	markers := 0
+	for _, m := range s.markRead {
+		markers += len(m)
+	}
+	live := len(s.pending) + markers + len(s.ackedRing)
 	if s.bytes <= s.opts.CompactBytes || s.dead <= live {
 		return
 	}
@@ -429,16 +504,23 @@ func (s *Store) compactLocked() error {
 			return err
 		}
 	}
-	convs := make([]string, 0, len(s.markRead))
-	for c := range s.markRead {
-		convs = append(convs, c)
+	users := make([]string, 0, len(s.markRead))
+	for u := range s.markRead {
+		users = append(users, u)
 	}
-	sort.Strings(convs)
-	for _, c := range convs {
-		if err := write(record{V: 1, Op: "mark_read",
-			Conversation: c, EventID: s.markRead[c]}); err != nil {
-			tf.Close()
-			return err
+	sort.Strings(users)
+	for _, user := range users {
+		convs := make([]string, 0, len(s.markRead[user]))
+		for c := range s.markRead[user] {
+			convs = append(convs, c)
+		}
+		sort.Strings(convs)
+		for _, c := range convs {
+			if err := write(record{V: 1, Op: "mark_read", User: user,
+				Conversation: c, EventID: s.markRead[user][c]}); err != nil {
+				tf.Close()
+				return err
+			}
 		}
 	}
 	items := make([]Item, 0, len(s.order))
