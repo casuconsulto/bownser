@@ -547,6 +547,70 @@ multiple users in bownser is the general shape, tacitus is user two.
   kv path would build the wrong thing twice, and f27-f31 removes
   the `/ai` hack and the tag bridge, both daily friction.
   messenger (f12+, gated on oz go + cookies) follows phase 4.
+- f34 typing autocomplete (oz, dec 16 2026 17:19 cst "i say
+  go"): ghost-text completion in the hardchats composer, biased
+  toward things oz would actually say. not a new project: the
+  daemon already holds auth, per-user scoping, archive, and the
+  sent-ledger; hardchats is the surface; 343-harness is only the
+  model leg. la.irc is a later surface (casu-deck chat owns it;
+  the api contract below is what it would consume).
+  - modes: (a) inline ghost — word-at-a-time, or rest-of-
+    sentence when confident (confidence-gated length: model
+    returns one completion, server trims to first word unless
+    the completion is short/high-agreement with retrieval);
+    tab accepts, esc or continued typing dismisses, acceptance
+    only edits the composer, never sends. phone has no tab:
+    on-screen accept affordance (tap ghost / accept chip).
+    (b) whole-reply suggestion — empty composer + recent
+    conversation context, separate deliberate accept action,
+    lands in composer for editing, never auto-sends, never
+    reflex-tab. acceptance is always a visible act; the model
+    never puts words in oz's mouth unreviewed (same family as
+    f33 provenance).
+  - personalization halfway fine-tune/retrieval (oz): lora
+    adapter on oz's own messages for voice + retrieval of
+    similar past oz messages at typing time for specific
+    memory. slices: retrieval+few-shot first (no lora), reply
+    mode second, lora pipeline third. retrain cadence monthly
+    if lora proves out; retrieval always current.
+  - corpus: oz's own messages only, from archive own-messages +
+    sent-ledger. dedupe; exclude commands, art blocks,
+    url-only, bot-command invocations, quoted/pasted blocks.
+    corpus + index live on the daemon host (ec2) 0600 outside
+    git, never leave box/lenovo, never in logs/reports (counts
+    only). other users' corpora are theirs: endpoint serves the
+    session user's corpus only, cross-user 403 (f27 shape).
+  - retrieval: lexical first (token-overlap/tf-idf over own
+    messages, in-daemon, zero-dep go ethos; corpus is short
+    messages, embeddings buy little until proven otherwise and
+    cost a model dependency on the typing path). index rebuilt
+    from corpus on daemon start / corpus refresh, bounded
+    memory, measured before optimizing.
+  - endpoint: `POST /complete` on the bownser api (f20 auth,
+    session user scoped, rate-capped per user well above typing
+    rate, cheap refuse). body {conversation, prefix, mode:
+    inline|reply, context?} -> {ok, completion, source:
+    model|retrieval|none}. model leg: harness explicit model
+    selection (lfm2) — never autopick, never cloud; harness or
+    lenovo down = {completion:"", source:"none"}, typing never
+    blocks or errors visibly. kill switch: per-user opt-in
+    toggle, default off, persisted; daemon env kill
+    `BOWNSER_COMPLETE=off`.
+  - latency budget: perceived ghost ~300ms. client debounces
+    (~150ms after last keystroke, word-boundary or pause
+    trigger), cancels in-flight on keystroke (abort + sequence
+    guard, stale responses dropped), server caps model wait
+    (~800ms inline, longer reply mode) and returns empty
+    rather than late. streaming only if measured need.
+  - privacy: prefix + context go daemon -> harness -> lenovo
+    ollama over tailnet only. no cloud model for this feature,
+    ever, without a new oz ruling. completion requests are not
+    ledgered (they are not sends); accepted text enters the
+    ledger only when oz actually sends it, as his words.
+  - proof rules: no channel sends as proof (test channel only,
+    oz nick never); preview/dev ui first, switch flip oz's;
+    oz eyeball on phone + desktop is the acceptance gate for
+    feel (tab, ghost rendering, accept chip).
 
 non-goals: reimplementing lightspeed; a public/multi-user service
 (general-purpose shape; dec 14 amendment: two-operator reality,
