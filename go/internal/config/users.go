@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -136,4 +137,61 @@ func LoadUsersFile(path string) ([]UserConfig, error) {
 		}
 	}
 	return doc.Users, nil
+}
+
+// UpdateUsersFile is the f29 write path for the users file (kill
+// switch flips, join/part channel persistence): fresh-read under
+// the same 0600 refusal as load, mutate, validate by re-parsing,
+// atomic temp+rename write at 0600. a mutate error leaves the
+// file byte-identical. credentials in untouched fields round-trip
+// through the struct, never through logs.
+func UpdateUsersFile(path string, mutate func([]UserConfig) error) error {
+	users, err := LoadUsersFile(path)
+	if err != nil {
+		return err
+	}
+	if err := mutate(users); err != nil {
+		return err
+	}
+	doc := struct {
+		Users []UserConfig `json:"users"`
+	}{Users: users}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	// validate the exact bytes we are about to install
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".users-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if _, err := LoadUsersFile(tmpName); err != nil {
+		return fmt.Errorf("users file update would not re-parse: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	if dir, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = dir.Sync()
+		dir.Close()
+	}
+	return nil
 }

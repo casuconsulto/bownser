@@ -32,7 +32,13 @@ type ClientConfig struct {
 	// NickServPass (f27): identify password when it differs
 	// from the sasl password; empty = SASLPass (legacy shape).
 	NickServPass string
-	OnEvent      func(*Event) error
+	// StrictNick (f28): child identities (tacitus) never fall
+	// back to an alt nick on 433 and never continue
+	// unidentified on sasl failure — disconnect with a fatal
+	// reason the supervisor stops on, nobody ghosted. the
+	// primary (oz) keeps legacy alt-nick/continue behavior.
+	StrictNick bool
+	OnEvent    func(*Event) error
 	// Logf receives the python logger's lines ("IRC >> ...",
 	// "IRC << ...", registration notes). nil = std log.
 	Logf func(format string, args ...any)
@@ -50,6 +56,7 @@ type Client struct {
 	connected      bool
 	registered     bool
 	saslInProgress bool
+	fatal          string // f28 strict-identity stop reason
 	writeMu        sync.Mutex
 }
 
@@ -87,6 +94,39 @@ func (c *Client) IsRegistered() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.registered
+}
+
+// Fatal is the f28 strict-identity stop reason (433 / sasl
+// failure), empty when none. the supervisor stops retrying while
+// it is set; re-enabling the user clears it.
+func (c *Client) Fatal() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.fatal
+}
+
+func (c *Client) ClearFatal() {
+	c.mu.Lock()
+	c.fatal = ""
+	c.mu.Unlock()
+}
+
+// setFatal records the reason and drops the connection.
+func (c *Client) setFatal(reason string) {
+	c.mu.Lock()
+	c.fatal = reason
+	c.mu.Unlock()
+	c.logf("IRC strict identity stop: %s (disconnecting, no alt nick, no unidentified join)", reason)
+	c.Disconnect()
+}
+
+// SetChannels updates the auto-join set (f29 join/part
+// persistence): reconnects and kill-switch re-enables rejoin
+// exactly the persisted set.
+func (c *Client) SetChannels(channels []string) {
+	c.mu.Lock()
+	c.cfg.Channels = append([]string(nil), channels...)
+	c.mu.Unlock()
 }
 
 var identScrub = regexp.MustCompile(`[^a-zA-Z0-9_\-.]`)
@@ -284,8 +324,12 @@ func (c *Client) handleLine(line string) {
 			_ = c.SendRaw("AUTHENTICATE PLAIN")
 			return
 		} else if has("NAK") && mentionsSASL {
-			c.logf("SASL capability NAKed by server (not supported or disabled). Ending CAP negotiation.")
 			c.setSASLInProgress(false)
+			if c.cfg.StrictNick {
+				c.setFatal("sasl capability NAKed by server")
+				return
+			}
+			c.logf("SASL capability NAKed by server (not supported or disabled). Ending CAP negotiation.")
 			_ = c.SendRaw("CAP END")
 			return
 		}
@@ -307,13 +351,27 @@ func (c *Client) handleLine(line string) {
 			_ = c.SendRaw("CAP END")
 		case strings.Contains(line, " 904 ") || strings.Contains(line, " 905 ") ||
 			strings.Contains(line, " 906 "): // ERR_SASLFAIL et al
-			c.logf("SASL authentication rejected by server: %s. Continuing registration...", line)
 			c.setSASLInProgress(false)
+			if c.cfg.StrictNick {
+				code := "904"
+				for _, cand := range []string{"905", "906"} {
+					if strings.Contains(line, " "+cand+" ") {
+						code = cand
+					}
+				}
+				c.setFatal("sasl authentication rejected (" + code + ")")
+				return
+			}
+			c.logf("SASL authentication rejected by server: %s. Continuing registration...", line)
 			_ = c.SendRaw("CAP END")
 		case strings.HasPrefix(line, "AUTHENTICATE *") ||
 			strings.Contains(line, " AUTHENTICATE *"):
-			c.logf("SASL authentication aborted by server: %s", line)
 			c.setSASLInProgress(false)
+			if c.cfg.StrictNick {
+				c.setFatal("sasl authentication aborted by server")
+				return
+			}
+			c.logf("SASL authentication aborted by server: %s", line)
 			_ = c.SendRaw("CAP END")
 		}
 	}
@@ -340,6 +398,10 @@ func (c *Client) handleLine(line string) {
 	registered := c.registered
 	c.mu.Unlock()
 	if strings.Contains(line, " 433 ") && !registered {
+		if c.cfg.StrictNick {
+			c.setFatal("433 nick " + c.Nick() + " already in use")
+			return
+		}
 		c.mu.Lock()
 		alt := fmt.Sprintf("%s_%d", c.nick, 10+rand.IntN(90)) // randint(10, 99)
 		old := c.nick
