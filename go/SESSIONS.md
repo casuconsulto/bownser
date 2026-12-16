@@ -37,7 +37,7 @@ accounts live in one file (json, 0600, outside git),
    "servers":[{"name":"ircd.chat","host":"ircd.chat","port":6697,
      "tls":true,"nick":"oz","user":"oz","realname":"oz",
      "sasl_user":"oz","sasl_pass_env":"IRC_SASL_PASS",
-     "strict_nick":false,
+     "strict_nick":false,"log_dir":"<current LOG_DIR value>",
      "channels":["#tcpdirect","#casuconsulto","#hardchats-test"]}]},
   {"name":"tacitus","enabled":true,
    "api_token_env":"TACITUS_BOWNSER_TOKEN",
@@ -274,25 +274,36 @@ names only; no secret values in git, chat, or logs.
 
 1. back up on the box: current binary, `.env`, users file,
    systemd units. record current versions + `NRestarts`.
-2. add the oz account entry to the users file (admin, channels
-   incl. #tcpdirect/#casuconsulto/#hardchats-test, secret env
-   references pointing at existing env var names). keep legacy
-   env keys in place for rollback.
-3. install new binary; restart daemon (single-process mode
+2. install the new binary first, without restarting yet: the
+   old binary refuses the new users-file fields, so no restart
+   may land between the config edit and the new binary.
+3. add the oz account entry to the users file (admin,
+   kv_bridge true, strict_nick false, channels incl.
+   #tcpdirect/#casuconsulto/#hardchats-test, secret env
+   references pointing at existing env var names only — do not
+   invent an api_token_env name). two fields must match the
+   legacy synthesis exactly or state orphans: server `name`
+   equals the current `IRC_SERVER` value (conversation ids
+   embed it), and `log_dir` equals the current `LOG_DIR` value
+   (the synthesized account archives there; omitting it moves
+   oz to `users/oz/<server>` and strands history/ui state).
+   keep legacy env keys in place for rollback.
+4. restart daemon (single-process mode
    first). verify: both sessions connected, user counts per
    channel (oz present in #casuconsulto and #hardchats-test,
    not 0), topic present, send/receive in #hardchats-test,
-   kill switch flips tacitus off/on, `NRestarts` stable.
-4. split mode: install holder+brain units, stop
+   pre-migration history still readable for oz (log_dir match
+   proof), kill switch flips tacitus off/on, `NRestarts` stable.
+5. split mode: install holder+brain units, stop
    single-process unit, start holder, start brain. verify as
-   step 3, then restart brain only and verify irc presence
+   step 4, then restart brain only and verify irc presence
    never dropped (no quit/join in channel, user list intact,
    buffered message during brain downtime delivered).
-5. rollback: stop split units, restore previous binary + unit,
+6. rollback: stop split units, restore previous binary + unit,
    restart. config additions are backward-compatible (unknown
    fields are refused by old binary — restore backed-up users
-   file too if rolling back past step 2).
-6. after a stable window: remove legacy flat irc env keys.
+   file too if rolling back past step 3).
+7. after a stable window: remove legacy flat irc env keys.
 
 ## open questions
 
