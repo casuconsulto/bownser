@@ -56,7 +56,8 @@ rollback: remove caddy blocks + unset BOWNSER_API_LISTEN +
 restart daemon; kv ingest/outbox path untouched throughout
 (f24 retires it later, on evidence).
 
-## f21 pubsub (built dec 14 2026, not yet deployed to prod daemon)
+## f21 pubsub (built dec 14 2026, DEPLOYED dec 16 2026 ~02:51 cst
+## with f22, oz approved — see f22 section)
 
 websocket at `GET /bownser/ws` (daemon path `/ws`), auth before
 upgrade (same session/bearer as f20; browser Origin must be
@@ -82,8 +83,8 @@ command/pacing/sanitization/echo semantics as kv outbox);
 ws ids ack as send_state, the shape f22's queue publishes.
 mark_read in-memory only until f22.
 
-## f22 persistent outbox (built dec 14 2026, deploy held by oz
-## so f21+f22 ship together)
+## f22 persistent outbox (built dec 14 2026, DEPLOYED dec 16 2026
+## ~02:51 cst together with f21, oz approved)
 
 storage decision (labeled in internal/outboxstore): stdlib
 append-only journal + snapshot compaction, not sqlite
@@ -117,10 +118,22 @@ copy the file; rollback = delete it (kv items redeliver, ws
 items resend by client_id) or BOWNSER_OUTBOX_PATH=off + restart.
 kv polling/cadence unchanged until f24 web migration.
 
-deploy next step (oz/parent approval, combined f21+f22):
-binary swap + restart bouncer-go (brief irc reconnect; no env
-change needed, journal defaults into logs/), verify wss
-through both caddy hops: unauthed 401, authed hello, live
-event, ws publish -> send_state queued->sent, journal file
-present 0600 with ack record. rollback = previous binary +
-restart; journal file can stay (old binary ignores it).
+deployed dec 16 2026 ~02:51 cst (oz "do the things" 02:36):
+binary built from main d1532cd (includes ansi rule 8; static,
+-ldflags version stamp, all go packages pass), swapped in with
+rollback backup bownser.bak-81d5101-rule8-pre-f21f22 (the
+running 81d5101+rule8 binary; older
+bownser.bak-81d5101-pre-rule8 retained), box source
+fast-forwarded 81d5101 -> d1532cd, bouncer-go restarted, no
+env change. verified live: active NRestarts=0, rejoined
+#tcpdirect, sasl + nickserv identified, wss through both
+caddy hops unauthed 401 / authed hello, ws publish (dm to
+self) send_state queued->sent + live echo event, journal
+logs/outbox-journal.ndjson 0600 with enqueue+ack+mark_read
+records, second restart: mark_read marker survived in hello,
+no duplicate resend, zero error/warn/failure log lines since
+deploy, hardchats kv api alive (401 unauth), rss ~13.4mb.
+note: /bownser/status version field reports "" (ldflags stamp
+not wired into apistate) — cosmetic, unfixed. rollback =
+previous binary + restart; journal file can stay (old binary
+ignores it).
