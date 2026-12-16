@@ -428,6 +428,15 @@ multiple users in bownser is the general shape, tacitus is user two.
   one user's reconnect storm never stalls another's socket. general-purpose shape, two-operator reality: oz + tacitus.
   not a public service; adding a user is a config + credentials act
   by oz, no self-serve signup.
+  built + deployed dec 16 2026 ~03:37 cst with f33 (record in
+  go/API.md): oz legacy env = user one; users file (0600,
+  fail-closed) carries tacitus disabled-by-config (f28 flips
+  enabled; no #tcpdirect/#casuconsulto join as tacitus yet);
+  ids final shape with pre-f27 alias resolving to oz on every
+  surface; per-(user,server) supervisor/queue/state/recent/
+  ui-list/archive namespace; auth scoped per user (session
+  token carries user, per-user bearer, machine unchanged);
+  shadow proof on copied state before cutover.
 - f28 tacitus identity: own nick (tacitus, register nickserv if the
   network allows; fallback nick decided with oz), own presence in
   agreed channels (#tcpdirect first). messages from tacitus are from

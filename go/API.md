@@ -259,3 +259,85 @@ conversations authed 200 unauthed 401, canonical app.js carries
 new transport, jsdom suites all pass (transport 25/25).
 oz eyeball owed: logged-in render both transports, phone
 long-press/menus, uploads, themes/fonts, push still arriving.
+
+## f27 multi-user model + f33 sent-ledger (built + DEPLOYED
+## dec 16 2026 ~03:37 cst, oz "do the things", ledger tapped 02:49)
+
+conversation ids final shape `irc:<user>:<server>:<channel>`
+everywhere published (conversations/events/users/mark_read/
+recent). the pre-f27 alias `irc:<server>:<channel>` still
+resolves to the primary user (oz) on every endpoint + ws, so
+hardchats ui, archive history, journal, and read markers
+migrated with no loss (stored markers load under the final id;
+ui list + ndjson archive unchanged on disk). hardchats ui now
+sends final-shape ids (bwUser from hello/status; legacy alias
+still parses client-side).
+
+users: oz = legacy env config (user one, migrated not
+duplicated). additional users in BOWNSER_USERS_FILE json on the
+box (0600 enforced, refused loudly if looser, outside git):
+per-user per-server {host,port,tls,nick,user,realname,
+sasl_user,sasl_pass,nickserv_pass,channels}, enabled flag,
+per-user api_token. tacitus prepared disabled-by-config (nick
+tacitus, channels #hardchats-test #tcpdirect #casuconsulto;
+credential installed from ~oz/.tacpass into the 0600 users
+file, .tacpass tightened 664 -> 600; contents never printed).
+f28 flips enabled. supervisor/send-queue/state/recent/ui-list/
+archive namespace (logs/users/<user>/<server>/) are per
+(user, server); kv ingest/outbox + heartbeat stay oz-only.
+outbox journal items carry user+server; legacy items replay as
+oz. read markers per user in the same journal.
+
+auth scoping: session token carries user (pre-f27 tokens with
+no user claim still act as oz); per-user static bearer from
+the users file; machine bearer unchanged (any conversation).
+a user reads/sends/mark-reads only their own conversations
+(403 otherwise, incl. ws publish + subscribe fan-out filtered
+by owner; hello conversations/markers are the acting user's).
+search without a conversation is primary/machine only.
+`GET /status` adds `user` + `servers[]` per-(user,server)
+{nick,connected,enabled} (oz/machine see all, others own).
+`POST /send` {conversation,text,kind?,client_id?} is the api
+send path through the same journal/queue seam, source=api.
+
+f33 sent-ledger: append-only per-user hash-chained ndjson at
+<LOG_DIR>/sent-ledger/<user>.ndjson (0600, dir 0700, rotation
+by size BOWNSER_LEDGER_MAX_BYTES default 8MiB with chain
+continuity, no compaction/deletion). written at the ack seam
+(wire send succeeded, before transport ack) for every message
+send path: ws, kv, api, command-generated (/msg /me /notice,
+/np + /ai derived, /quote privmsg/notice). record: seq, ts,
+user, server, channel/target, text + sha256 text_hash, source,
+outbox_id, prev_hash, hash. control lines never enter it.
+`GET /sent-ledger?user=&channel=&text=&since=&until=` ->
+{ok, match, chain_ok, record?}; oz queries any user read-only
+(f31 shape), other users own only, machine any; broken chain
+= 500 chain_ok:false, never an answer from a broken chain.
+
+shadow proof before cutover: new binary against copied
+.env/journal/ui-list/ndjson/users state as bownser-shadow in
+#hardchats-test only (kv base dead-local so shadow never
+polls/acks real outbox): sasl + join, final-shape ids, tacitus
+disabled in servers[], isolation 403s, history both id shapes,
+api dm-self send + ledger match, rss ~9.7mib.
+deployed: daemon 86ca127 (rollback
+bownser.bak-3ddadee-pre-f27f33 + .env.bak-pre-f27f33 + journal/
+ui .bak-pre-f27f33 retained; users.json + ledger dir are
+ignored by the old binary), box source ff 3ddadee -> 86ca127,
+NRestarts=0. verified live: oz rejoined #tcpdirect, sasl 903 +
+nickserv identify, users count 44, hello mark_read migrated
+to irc:oz:ircd.chat:oz, ws dm-self queued->echo->sent, ledger
+query match source=ws seq 1 chain_ok, tacitus token sees only
+tacitus (oz reads + oz ledger 403), unauthed 401 (loopback +
+public api host), rss ~14.4mib ps / ~8.7mb cgroup with two
+user configs (tacitus disabled). hardchats preview token
+hardchats-a6lworonly7eiarpsipnihpzqy + prod token
+hardchats-feuqviy2etl53i2v6mwyeg5zfi driver-verified, switch
+untouched (dev). python rollback: bouncer.service still
+disabled/retained; recommendation keep until f28 proves
+tacitus connection + a week of f27 daily use, then drop (go
+binary rollback chain is the real rollback now; python cannot
+read the journal/ledger/users state).
+oz eyeball owed: hardchats logged-in render on final-shape
+ids, send/receive #tcpdirect, unread badges after marker
+migration, ?transport=kv still works.
