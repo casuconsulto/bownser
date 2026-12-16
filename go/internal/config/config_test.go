@@ -95,6 +95,8 @@ func TestDefaults(t *testing.T) {
 		ArtModelShadowMaxBytes:  10 * 1024 * 1024,
 		OutboxMaxPending:        5000,                    // f22
 		ArchiveBase:             "http://127.0.0.1:8014", // f23
+		PrimaryUser:             "oz",                    // f27
+		LedgerMaxBytes:          8 << 20,                 // f33
 		ArchiveFlushIntervalSec: 3600, LogDir: "logs",
 	}
 	if !reflect.DeepEqual(cfg, want) {

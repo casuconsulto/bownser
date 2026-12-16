@@ -68,6 +68,19 @@ type Config struct {
 	OutboxJournalPath string // BOWNSER_OUTBOX_PATH
 	OutboxMaxPending  int    // BOWNSER_OUTBOX_MAX, default 5000
 
+	// f27 multi-user: primary user (legacy env config = this
+	// user, migrated not duplicated) + additional users from a
+	// 0600 json file (BOWNSER_USERS_FILE). load failure is
+	// recorded, not fatal: oz's legacy connection is the job.
+	PrimaryUser  string // BOWNSER_PRIMARY_USER, default oz
+	UsersFile    string // BOWNSER_USERS_FILE
+	Users        []UserConfig
+	UsersLoadErr string
+	// f33 sent-ledger: dir default <LogDir>/sent-ledger,
+	// "off" disables (logged loudly; sends still work).
+	LedgerDir      string // BOWNSER_LEDGER_DIR
+	LedgerMaxBytes int    // BOWNSER_LEDGER_MAX_BYTES, default 8MiB
+
 	ArchiveToDrive          bool
 	ArchiveFlushIntervalSec int
 	LogDir                  string
@@ -183,6 +196,18 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		channels = []string{"#test"}
 	}
 
+	usersFile := getOr("BOWNSER_USERS_FILE", "")
+	var users []UserConfig
+	usersLoadErr := ""
+	if usersFile != "" {
+		loaded, err := LoadUsersFile(usersFile)
+		if err != nil {
+			usersLoadErr = err.Error()
+		} else {
+			users = loaded
+		}
+	}
+
 	port := ParseInt(get("IRC_PORT"), 6697)
 	tls := ParseBool(get("IRC_TLS"), port == 6697)
 	nick := getOr("IRC_NICK", "bouncer_bot")
@@ -232,6 +257,13 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 
 		OutboxJournalPath: getOr("BOWNSER_OUTBOX_PATH", ""),
 		OutboxMaxPending:  ParseInt(get("BOWNSER_OUTBOX_MAX"), 5000),
+
+		PrimaryUser:    getOr("BOWNSER_PRIMARY_USER", "oz"),
+		UsersFile:      usersFile,
+		Users:          users,
+		UsersLoadErr:   usersLoadErr,
+		LedgerDir:      getOr("BOWNSER_LEDGER_DIR", ""),
+		LedgerMaxBytes: ParseInt(get("BOWNSER_LEDGER_MAX_BYTES"), 8<<20),
 
 		ArchiveToDrive:          ParseBool(get("ARCHIVE_TO_DRIVE"), false),
 		ArchiveFlushIntervalSec: ParseInt(get("ARCHIVE_FLUSH_INTERVAL_SEC"), 3600),
