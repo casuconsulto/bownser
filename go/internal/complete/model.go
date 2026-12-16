@@ -26,6 +26,9 @@ type Model interface {
 // over tailnet. the daemon never goes through the public
 // /harness relay route (its 6/min deck caps are for casu-deck,
 // not typing) and never exposes the harness itself.
+// harnessHTTPTimeout: hang backstop only, above the 6s reply cap.
+const harnessHTTPTimeout = 15 * time.Second
+
 type HarnessModel struct {
 	BaseURL   string // e.g. https://cloud.casuconsulto.click/harness
 	ModelName string // explicit, e.g. lfm2:latest
@@ -73,7 +76,12 @@ func (m *HarnessModel) CompleteTokens(ctx context.Context, user, prompt string, 
 	req.Header.Set("X-Harness-User", user)
 	client := m.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
+		// the caller's context is the real cap (inline ~2s live,
+		// reply 6s); the client timeout is only a hang backstop
+		// and must sit above both — at 5s it silently ate the
+		// reply cap's last second (measured live dec 16: two
+		// empties at exactly ~5005ms).
+		client = &http.Client{Timeout: harnessHTTPTimeout}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

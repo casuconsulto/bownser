@@ -204,6 +204,14 @@ func TestTrimReply(t *testing.T) {
 	}
 }
 
+func TestHarnessHTTPTimeoutAboveReplyCap(t *testing.T) {
+	// the http client timeout is a hang backstop; the context cap
+	// (6s reply default) must fire first, never the client
+	if harnessHTTPTimeout <= 6*time.Second {
+		t.Fatalf("harnessHTTPTimeout = %v, must exceed the 6s reply cap", harnessHTTPTimeout)
+	}
+}
+
 func TestOwnNicksFromSources(t *testing.T) {
 	svc := replyService(t, &replyFakeModel{reply: "x"})
 	nicks := svc.OwnNicks("alice")
