@@ -29,7 +29,11 @@ func (d *Daemon) Start() {
 	// f22: replay journaled outbound items; wire failures stay
 	// pending and retryLoop redispatches once irc is connected
 	d.replayPending()
-	d.wg.Add(5)
+	loops := 5 // supervisor, flush, outbox, heartbeat, retry
+	if d.cfg.KVOutboxDisabled {
+		loops--
+	}
+	d.wg.Add(loops)
 	go func() { defer d.wg.Done(); d.supervisorLoop(ctx) }()
 	for _, child := range d.children {
 		if !child.enabled() {
@@ -40,7 +44,18 @@ func (d *Daemon) Start() {
 		child.startChildLocked(ctx)
 	}
 	go func() { defer d.wg.Done(); d.flushLoop(ctx) }()
-	go func() { defer d.wg.Done(); d.outboxLoop(ctx) }()
+	if d.cfg.KVOutboxDisabled {
+		// vercel-exit dec 16 2026: no kv outbox polling.
+		// rollback = unset BOWNSER_KV_OUTBOX + restart.
+		d.logf("kv outbox polling disabled (BOWNSER_KV_OUTBOX=off); " +
+			"kv-transport sends queue in kv until re-enabled")
+	} else {
+		go func() { defer d.wg.Done(); d.outboxLoop(ctx) }()
+	}
+	if d.cfg.KVIngestDisabled {
+		d.logf("kv ingest disabled (BOWNSER_KV_INGEST=off); " +
+			"no ingest/heartbeat posts, push fan-out off with it")
+	}
 	go func() { defer d.wg.Done(); d.heartbeatLoop(ctx) }()
 	go func() { defer d.wg.Done(); d.retryLoop(ctx) }()
 	d.logf("All daemon tasks started. Running.")

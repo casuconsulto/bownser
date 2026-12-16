@@ -55,7 +55,27 @@ type Config struct {
 	APIPasscodeHash  string // BOUNCER_UI_PASSCODE_HASH
 	APISessionSecret string // BOUNCER_UI_SECRET
 	APIMachineToken  string // BOWNSER_API_TOKEN
-	APITrustProxy    bool   // BOWNSER_API_TRUST_PROXY
+	// APIMCPToken is the dedicated casu-mcp bouncer token
+	// (BOWNSER_MCP_TOKEN, twin of casu-mcp's BOUNCER_MCP_TOKEN):
+	// acts as the primary user, revocable without touching the
+	// passcode session, machine token, or per-user tokens.
+	// dec 16 2026 vercel-exit: casu-mcp bouncer module moved off
+	// hardchats /api/bouncer/* onto this api.
+	APIMCPToken   string // BOWNSER_MCP_TOKEN
+	APITrustProxy bool   // BOWNSER_API_TRUST_PROXY
+
+	// kv transport kill switches (dec 16 2026 vercel-exit).
+	// zero value = enabled (legacy parity, tests build Config{}
+	// directly); "off"/"false"/"0"/"no"
+	// disables. outbox off = daemon stops polling vercel
+	// /api/bouncer/outbox (the request burn: 300ms active /
+	// 2.5s idle); kv-transport sends then queue in kv until
+	// re-enabled + restart (one-step rollback). ingest off =
+	// no /ingest posts incl heartbeat (push fan-out rides
+	// ingest today, so ingest stays on until push has a
+	// daemon-side home).
+	KVOutboxDisabled bool // BOWNSER_KV_OUTBOX=off
+	KVIngestDisabled bool // BOWNSER_KV_INGEST=off
 
 	// f22 persistent outbox journal. empty path = default
 	// <LogDir>/outbox-journal.ndjson; "off" disables (f21
@@ -159,6 +179,19 @@ func LoadEnvFile(path string) map[string]string {
 	return loaded
 }
 
+// parseOnOff: default-on switch; only explicit off/false/0/no
+// disables (a typo must not silently kill a transport).
+func parseOnOff(v *string) bool {
+	if v == nil {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(*v)) {
+	case "off", "false", "0", "no":
+		return false
+	}
+	return true
+}
+
 // splitList parses a comma list env value; empty = nil.
 func splitList(raw string) []string {
 	var out []string
@@ -259,7 +292,10 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		APIPasscodeHash:  getOr("BOUNCER_UI_PASSCODE_HASH", ""),
 		APISessionSecret: getOr("BOUNCER_UI_SECRET", ""),
 		APIMachineToken:  getOr("BOWNSER_API_TOKEN", ""),
+		APIMCPToken:      getOr("BOWNSER_MCP_TOKEN", ""),
 		APITrustProxy:    ParseBool(get("BOWNSER_API_TRUST_PROXY"), false),
+		KVOutboxDisabled: !parseOnOff(get("BOWNSER_KV_OUTBOX")),
+		KVIngestDisabled: !parseOnOff(get("BOWNSER_KV_INGEST")),
 
 		ArchiveBase: strings.TrimRight(
 			getOr("BOWNSER_ARCHIVE_BASE", "http://127.0.0.1:8014"), "/"),

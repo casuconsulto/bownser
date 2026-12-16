@@ -85,8 +85,8 @@ func TestDefaults(t *testing.T) {
 		IRCServer: "irc.libera.chat", IRCPort: 6697, IRCTLS: true,
 		IRCNick: "bouncer_bot", IRCUser: "bouncer_bot",
 		IRCRealname: "IRC Bouncer Daemon", IRCChannels: []string{"#test"},
-		BouncerAPIBase:  "https://hardchats.casuconsulto.click/api/bouncer",
-		IngestFlushMS:   300, OutboxPollMS: 300, MaxHistoryPerChan: 500,
+		BouncerAPIBase: "https://hardchats.casuconsulto.click/api/bouncer",
+		IngestFlushMS:  300, OutboxPollMS: 300, MaxHistoryPerChan: 500,
 		MaxIngestBufferSize: 5000, IRCSendDelayMS: 700,
 		BurstDetectionEnabled: true, BurstWindowSec: 1.5, BurstMaxSize: 100,
 		ArtModelShadowEnabled:   true,
@@ -172,5 +172,33 @@ func TestArchiveProxyConfig(t *testing.T) {
 	cfg = FromEnv("/nonexistent/.env", func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 	if cfg.ArchiveBase != "http://127.0.0.1:9999" || cfg.ArchiveToken != "tok" {
 		t.Fatalf("archive env base=%q token=%q", cfg.ArchiveBase, cfg.ArchiveToken)
+	}
+}
+
+// dec 16 2026 vercel-exit: kv kill switches default on, explicit
+// off disables, junk stays on; mcp token reads from env.
+func TestKVKillSwitchesAndMCPToken(t *testing.T) {
+	empty := func(string) (string, bool) { return "", false }
+	cfg := FromEnv("/nonexistent/.env", empty)
+	if cfg.KVOutboxDisabled || cfg.KVIngestDisabled {
+		t.Fatalf("kv defaults must be enabled: %+v", cfg)
+	}
+	env := map[string]string{
+		"BOWNSER_KV_OUTBOX": "off",
+		"BOWNSER_KV_INGEST": "junk",
+		"BOWNSER_MCP_TOKEN": "mcp-tok",
+	}
+	cfg = FromEnv("/nonexistent/.env", func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	})
+	if !cfg.KVOutboxDisabled {
+		t.Errorf("BOWNSER_KV_OUTBOX=off must disable outbox polling")
+	}
+	if cfg.KVIngestDisabled {
+		t.Errorf("junk BOWNSER_KV_INGEST must stay enabled")
+	}
+	if cfg.APIMCPToken != "mcp-tok" {
+		t.Errorf("mcp token not read from env")
 	}
 }

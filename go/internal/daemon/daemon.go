@@ -200,6 +200,7 @@ func New(opts Options) *Daemon {
 		PasscodeHash:    cfg.APIPasscodeHash,
 		Secret:          cfg.APISessionSecret,
 		MachineToken:    cfg.APIMachineToken,
+		MCPToken:        cfg.APIMCPToken,
 		TrustProxy:      cfg.APITrustProxy,
 		State:           d,
 		OnCommand:       d.handlePubsubCommand,
@@ -419,6 +420,17 @@ func (d *Daemon) bufferIDs() []string {
 // users snapshot when dirty; failure re-queues the batch at the
 // front and keeps the snapshot dirty.
 func (d *Daemon) FlushIngest() {
+	if d.cfg.KVIngestDisabled {
+		// kv ingest off (vercel-exit): drop the buffer instead
+		// of posting; ws/recent/archive are the live surfaces.
+		d.bufferMu.Lock()
+		d.buffer = nil
+		d.bufferMu.Unlock()
+		d.stateMu.Lock()
+		d.usersDirty = false
+		d.stateMu.Unlock()
+		return
+	}
 	var batch []*irc.Event
 	var users map[string][]channelstate.User
 	gen := 0
@@ -495,10 +507,12 @@ func (d *Daemon) heartbeatOnce() {
 	if !d.connectedFn() {
 		return
 	}
-	d.api.Ingest(nil, nil, &irc.Status{
-		Nick:   d.client.Nick(),
-		Server: d.cfg.IRCServer,
-	})
+	if !d.cfg.KVIngestDisabled {
+		d.api.Ingest(nil, nil, &irc.Status{
+			Nick:   d.client.Nick(),
+			Server: d.cfg.IRCServer,
+		})
+	}
 	if d.apiServer != nil {
 		d.apiServer.PublishStatus()
 	}
@@ -510,6 +524,9 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 			return irc.Status{Nick: d.client.Nick(), Server: d.cfg.IRCServer}
 		},
 		func(status irc.Status) error {
+			if d.cfg.KVIngestDisabled {
+				return nil
+			}
 			if !d.api.Ingest(nil, nil, &status) {
 				return errHeartbeat
 			}

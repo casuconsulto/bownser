@@ -112,7 +112,12 @@ type Options struct {
 	// MachineToken is an optional static bearer for non-browser
 	// clients (BOWNSER_API_TOKEN).
 	MachineToken string
-	State        State
+	// MCPToken is the dedicated casu-mcp bouncer bearer
+	// (BOWNSER_MCP_TOKEN): acts as the primary user (oz), so
+	// bouncer_* tools read/send as oz, but revoking it touches
+	// neither the passcode session nor machine/per-user tokens.
+	MCPToken string
+	State    State
 	// SessionTTL zero = 24h (hardchats SESSION_TTL).
 	SessionTTL time.Duration
 	// TrustProxy honors x-forwarded-for for rate-limit identity.
@@ -210,7 +215,8 @@ func (s *Server) SetKnownUsers(users []string) {
 // daemon refuses to start the listener when false (fail closed,
 // daemon itself continues).
 func (s *Server) Configured() bool {
-	return s.secret != "" || s.opts.MachineToken != ""
+	return s.secret != "" || s.opts.MachineToken != "" ||
+		s.opts.MCPToken != ""
 }
 
 func (s *Server) Handler() http.Handler {
@@ -440,6 +446,11 @@ func (s *Server) authedUser(r *http.Request) string {
 		if s.opts.MachineToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MachineToken)) == 1 {
 			return "machine"
+		}
+		// dedicated casu-mcp bouncer token acts as primary (oz)
+		if s.opts.MCPToken != "" &&
+			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MCPToken)) == 1 {
+			return s.primaryUser()
 		}
 		return ""
 	}

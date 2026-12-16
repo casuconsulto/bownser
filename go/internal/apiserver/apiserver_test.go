@@ -215,3 +215,29 @@ func TestUnknownPathAuthed404Unauthed401(t *testing.T) {
 		t.Fatalf("authed unknown: %d", r.StatusCode)
 	}
 }
+
+// dec 16 2026 vercel-exit: dedicated casu-mcp bouncer token acts
+// as the primary user; wrong token still 401.
+func TestMCPTokenActsAsPrimary(t *testing.T) {
+	srv := testServer(t, func(o *Options) {
+		o.MCPToken = "mcp-token-456"
+		o.PrimaryUser = "oz"
+	})
+	resp := get(t, srv.URL+"/status", "mcp-token-456")
+	if resp.StatusCode != 200 {
+		t.Fatalf("mcp token status %d want 200", resp.StatusCode)
+	}
+	var body struct {
+		User string `json:"user"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.User != "oz" {
+		t.Errorf("mcp token user %q want oz", body.User)
+	}
+	resp = get(t, srv.URL+"/status", "mcp-token-wrong")
+	if resp.StatusCode != 401 {
+		t.Errorf("wrong mcp token status %d want 401", resp.StatusCode)
+	}
+}
