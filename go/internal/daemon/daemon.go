@@ -443,6 +443,14 @@ func (d *Daemon) HandleEvent(ev *irc.Event) error {
 		d.publishUsers(ev.Channel)
 	}
 
+	// topic (332) replies are state only: no ndjson, no row.
+	// names still log to ndjson (archive importer drops them).
+	if ev.Type == "topic" {
+		if reply, _ := ev.Extra["topic_reply"].(bool); reply {
+			return nil
+		}
+	}
+
 	// ndjson append: the enriched event, names included, so the
 	// cold log matches what the ui shows
 	d.logNDJSON(ev)

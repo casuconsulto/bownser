@@ -121,6 +121,10 @@ func ParseLine(line string) *Event {
 		ev.Channel = args[1]
 		ev.Target = args[1]
 		ev.Text = args[2]
+		// 332 is a state reply (join/refresh), not a topic change:
+		// daemon updates state, never emits a row (dec 16 2026
+		// brain-refresh repeats).
+		ev.Extra = map[string]any{"topic_reply": true}
 
 	case command == "MODE" && len(args) >= 2:
 		ev.Type = "mode"

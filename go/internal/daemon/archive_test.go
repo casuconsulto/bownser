@@ -131,3 +131,28 @@ func TestInboundPrefixInNDJSON(t *testing.T) {
 		t.Fatalf("ndjson prefix = %v", last["prefix"])
 	}
 }
+
+// brain-attach refresh re-sends TOPIC; unchanged topic must not
+// emit another row (dec 16 2026 screenshot: topic repeated per
+// brain restart). a changed topic still emits.
+func TestUnchangedTopicRefreshSuppressed(t *testing.T) {
+	dir := t.TempDir()
+	d := New(Options{
+		Config: testConfig(dir), API: newFakeAPI(), OutboxAPI: newFakeAPI(),
+		Logf: func(string, ...any) {},
+	})
+	reply := ev("t1", 100, "topic", "#test_chan", "ircd.chat", "welcome")
+	reply.Extra = map[string]any{"topic_reply": true}
+	d.HandleEvent(reply)
+	reply2 := ev("t2", 101, "topic", "#test_chan", "ircd.chat", "welcome")
+	reply2.Extra = map[string]any{"topic_reply": true}
+	d.HandleEvent(reply2)
+	d.HandleEvent(ev("t3", 102, "topic", "#test_chan", "alice", "new topic"))
+	if got := d.state.Topic("#test_chan"); got != "new topic" {
+		t.Fatalf("state topic = %q", got)
+	}
+	logged := readNDJSON(t, dir)
+	if len(logged) != 1 {
+		t.Fatalf("logged %d topic records, want 1 (change only, replies state-only)", len(logged))
+	}
+}

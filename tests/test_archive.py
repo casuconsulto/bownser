@@ -50,6 +50,21 @@ class ArchiveTestCase(unittest.TestCase):
 
 
 class TestImporter(ArchiveTestCase):
+    def test_names_state_events_never_archived_or_served(self):
+        # dec 16 2026 screenshot: names/names_end (empty nick+text)
+        # rendered as "unknown" rows via archive history.
+        events = [
+            ev(1, 1000.0),
+            {**ev(2, 1001.0), "type": "names", "nick": "", "text": ""},
+            {**ev(3, 1002.0), "type": "names_end", "nick": "", "text": ""},
+            {**ev(4, 1003.0), "type": "join", "nick": "tacitus", "text": ""},
+        ]
+        path = self.write_ndjson("irc-2026-12-01.ndjson", events)
+        archive_index.import_file(self.conn, path, use_offset=False)
+        hist = archive_index.history(self.conn, "#tcpdirect")
+        self.assertEqual([m["type"] for m in hist["messages"]],
+                         ["privmsg", "join"])
+
     def test_import_and_dedup_by_id(self):
         path = self.write_ndjson("irc-2026-12-01.ndjson", [ev(1, 1000.0), ev(2, 1001.0)])
         stats = archive_index.import_file(self.conn, path, use_offset=False)

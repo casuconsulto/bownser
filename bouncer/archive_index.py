@@ -257,6 +257,8 @@ def normalize_event(ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     channel = ev.get("channel") if isinstance(ev.get("channel"), str) else ""
     nick = ev.get("nick") if isinstance(ev.get("nick"), str) else ""
     etype = ev.get("type") if isinstance(ev.get("type"), str) else ""
+    if etype in ("names", "names_end"):
+        return None  # state only; empty nick+text rendered "unknown"
     text = ev.get("text") if isinstance(ev.get("text"), str) else ""
     prefix = ev.get("prefix") if isinstance(ev.get("prefix"), str) else ""
     echo = 1 if (ev.get("echo") or ev.get("direction") == "out") else 0
@@ -457,7 +459,7 @@ def history(
 ) -> Dict[str, Any]:
     """Latest `limit` messages in channel strictly before before_ts, ascending."""
     limit = max(1, min(int(limit), 200))
-    sql = "SELECT * FROM messages WHERE channel_lc=?"
+    sql = "SELECT * FROM messages WHERE channel_lc=? AND type NOT IN ('names','names_end')"
     params: List[Any] = [channel.lower()]
     if before_ts is not None:
         sql += " AND ts < ?"
@@ -517,6 +519,7 @@ def search(
         )
         params.append("%" + _like_escape(q) + "%")
         params.append("%" + _like_escape(q) + "%")
+    sql += " AND type NOT IN ('names','names_end')"
     if channel:
         sql += " AND channel_lc=?"
         params.append(channel.lower())
