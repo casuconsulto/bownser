@@ -129,9 +129,9 @@ func TestCompleteValidation(t *testing.T) {
 	s := f34Server(t)
 	oz := ozSession(t, s)
 	code, _ := f34Req(t, s, "POST", "/complete", oz,
-		`{"prefix":"yeah that makes","mode":"reply"}`)
+		`{"prefix":"yeah that makes","mode":"essay"}`)
 	if code != http.StatusBadRequest {
-		t.Fatalf("reply mode slice1 = %d, want 400", code)
+		t.Fatalf("unknown mode = %d, want 400", code)
 	}
 	code, data := f34Req(t, s, "POST", "/complete", oz,
 		`{"prefix":"","mode":"inline"}`)

@@ -55,10 +55,11 @@ func (d *Daemon) openComplete(cfg config.Config, accounts []config.UserConfig) {
 			BaseURL:   cfg.CompleteHarnessURL,
 			ModelName: cfg.CompleteModel,
 		},
-		KillSwitch: cfg.CompleteDisabled,
-		Timeout:    time.Duration(cfg.CompleteTimeoutMS) * time.Millisecond,
-		Sources:    sources,
-		Logf:       d.logf,
+		KillSwitch:   cfg.CompleteDisabled,
+		Timeout:      time.Duration(cfg.CompleteTimeoutMS) * time.Millisecond,
+		ReplyTimeout: time.Duration(cfg.CompleteReplyTimeoutMS) * time.Millisecond,
+		Sources:      sources,
+		Logf:         d.logf,
 	})
 	if err != nil {
 		d.logf("complete: open failed: %v; autocomplete unavailable", err)

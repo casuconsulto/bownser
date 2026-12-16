@@ -123,9 +123,10 @@ func runAPI(args []string) error {
 		Model: &complete.HarnessModel{
 			BaseURL: cfg.CompleteHarnessURL, ModelName: cfg.CompleteModel,
 		},
-		KillSwitch: cfg.CompleteDisabled,
-		Timeout:    time.Duration(cfg.CompleteTimeoutMS) * time.Millisecond,
-		Sources:    sources,
+		KillSwitch:   cfg.CompleteDisabled,
+		Timeout:      time.Duration(cfg.CompleteTimeoutMS) * time.Millisecond,
+		ReplyTimeout: time.Duration(cfg.CompleteReplyTimeoutMS) * time.Millisecond,
+		Sources:      sources,
 	})
 	if completeSvc != nil {
 		go completeSvc.RefreshAll()
