@@ -155,3 +155,20 @@ func TestJunkFallsBack(t *testing.T) {
 		t.Errorf("python accepts -5 verbatim, got %d", cfg.IngestFlushMS)
 	}
 }
+
+// f23: archive proxy config (history/search via archive service).
+func TestArchiveProxyConfig(t *testing.T) {
+	empty := func(string) (string, bool) { return "", false }
+	cfg := FromEnv("/nonexistent/.env", empty)
+	if cfg.ArchiveBase != "http://127.0.0.1:8014" || cfg.ArchiveToken != "" {
+		t.Fatalf("archive defaults base=%q token set=%v", cfg.ArchiveBase, cfg.ArchiveToken != "")
+	}
+	env := map[string]string{
+		"BOWNSER_ARCHIVE_BASE": "http://127.0.0.1:9999/",
+		"ARCHIVE_TOKEN":        "tok",
+	}
+	cfg = FromEnv("/nonexistent/.env", func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	if cfg.ArchiveBase != "http://127.0.0.1:9999" || cfg.ArchiveToken != "tok" {
+		t.Fatalf("archive env base=%q token=%q", cfg.ArchiveBase, cfg.ArchiveToken)
+	}
+}

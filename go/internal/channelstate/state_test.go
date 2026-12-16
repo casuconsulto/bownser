@@ -311,3 +311,17 @@ func TestProcessEventDMAndPrefix(t *testing.T) {
 		t.Errorf("join prefix stamped %q, want nil", *join.Prefix)
 	}
 }
+
+// f23: topic tracking for conversation shape; kv snapshot unchanged.
+func TestTopicTracking(t *testing.T) {
+	s := New("oz")
+	s.ApplyEvent(&irc.Event{Type: "topic", Channel: "#tcpdirect", Text: "welcome in"})
+	if got := s.Topic("#tcpdirect"); got != "welcome in" {
+		t.Fatalf("topic %q", got)
+	}
+	s.Add("#tcpdirect", "alice", nil)
+	s.Clear("#tcpdirect")
+	if got := s.Topic("#tcpdirect"); got != "" {
+		t.Fatalf("topic after clear %q", got)
+	}
+}

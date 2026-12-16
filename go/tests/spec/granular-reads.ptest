@@ -1,0 +1,83 @@
+# f23 granular read endpoints intake (phase 1.5, oz dec 13-16 2026)
+# decisions: snapshots-on-request over the f20 api replace
+# users-dirty snapshot shipping through ingest — but only when
+# f24 migrates the web ui; until then the kv ingest/outbox
+# contract stays byte-identical (hardchats ui still lives on it).
+# conversation ids are opaque query params (conversation=<id>),
+# never path segments: current shape irc:<server>:<channel>,
+# f27 final shape irc:<user>:<server>:<channel> is then additive
+# (same paths, same params, longer id). history/search proxy the
+# python archive service (127.0.0.1:8014, sqlite/fts5, bearer
+# ARCHIVE_TOKEN) instead of reading sqlite from go: no sqlite
+# driver dep (zero-dep static binary stands), fts + tail-import
+# freshness stay the archive service's job. auth-first on every
+# endpoint, f20 rate limiting covers the new routes unchanged.
+
+feature f23 granular read endpoints
+  case channel list
+    given conversations incl a dm
+    when GET /channels authed
+    then only non-dm channels, same conversation shape
+         (id/protocol/server/channel/users/topic), sorted
+    given no token
+    then 401, no state leaked
+
+  case users + modes per channel
+    given GET /users?conversation=irc:<server>:#tcpdirect authed
+    then snapshot-on-request: users [{nick,modes,prefix}]
+         ops-first order, count, conversation echoed
+    given dm conversation
+    then single peer row, empty modes/prefix
+    given unknown conversation / wrong server namespace
+    then 404; missing conversation param 400
+    given no token
+    then 401 before any state lookup
+
+  case topic in conversation shape
+    given 332/topic event for a channel
+    then /conversations + /channels carry topic; cleared
+         channel (kick/reconnect) drops it; kv users snapshot
+         shape unchanged
+
+  case history paged
+    given GET /history?conversation=<id>&limit=2 authed
+    then archive page proxied: messages ascending ts (archive
+         shape incl art_lines preserved), has_more, limit echoed,
+         next_before_ts cursor when has_more
+    given before_ts cursor
+    then strictly-older page
+    given limit over max (200) / bad limit / bad before_ts
+    then clamped to max / 400 / 400
+    given archive unconfigured or down
+    then 503 archive unavailable, no token/upstream detail leaked
+    given no token
+    then 401, archive never called
+
+  case search paged
+    given GET /search?q=banana authed
+    then results newest-first, has_more, next_before_ts cursor;
+         optional conversation= scopes to that conversation
+    given missing/blank q, oversized q
+    then 400
+    given limit over max (100)
+    then clamped
+    given no token
+    then 401, archive never called
+
+  case status/health
+    given GET /status authed
+    then ok/nick/server/connected/conversations plus version
+         (ldflags stamp wired through daemon options, not "")
+         and uptime_sec, archive_configured
+    given GET /health authed
+    then ok + connected + version + archive block
+         ({configured:false} or archive health count/ts range,
+         {configured:true,ok:false} when archive down — daemon
+         health itself still 200)
+    given no token
+    then 401 each (no unauthenticated surface, f20 rule)
+
+  case kv contract untouched
+    given f23 deployed, f24 not yet
+    then ingest users-dirty snapshot shipping + outbox polling
+         unchanged; retirement is f24's parity-checked step
