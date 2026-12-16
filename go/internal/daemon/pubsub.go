@@ -26,12 +26,19 @@ func (d *Daemon) conversationID(channel string) string {
 
 // publishEvent mirrors an ingest-bound event to ws subscribers.
 func (d *Daemon) publishEvent(ev *irc.Event) {
-	if d.apiServer == nil || ev.Channel == "" {
+	if d.apiServer == nil {
 		return
+	}
+	conv := conversationForEvent(ev)
+	if conv == "" {
+		return // quit/nick: state only, kv parity (users snapshot carries it)
 	}
 	clone := *ev
 	clone.ArtIDs = nil // daemon-internal, as ingest strips it
-	d.apiServer.PublishEvent(d.conversationID(ev.Channel), &clone)
+	if clone.Channel == "" {
+		clone.Channel = conv
+	}
+	d.apiServer.PublishEvent(d.conversationID(conv), &clone)
 }
 
 func (d *Daemon) publishUsers(channel string) {
@@ -80,6 +87,10 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 	}
 	mid := "ws:" + clientID
 	d.touchActivity()
+	user := cmd.User
+	if user == "" {
+		user = "oz"
+	}
 
 	// f22: journal (fsync) before dispatch; submitPersisted
 	// publishes send_state queued, dedupes by client_id, and
@@ -88,6 +99,7 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 	// persisted, not just accepted.
 	item := outboxstore.Item{
 		ID: mid, Source: "ws", ClientID: clientID, Channel: channel,
+		Raw: map[string]any{"user": user},
 	}
 	switch cmd.Type {
 	case "message":
@@ -95,25 +107,23 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 		if kind == "" {
 			kind = "privmsg"
 		}
-		if kind != "privmsg" && kind != "action" && kind != "message" {
+		if kind != "privmsg" && kind != "action" && kind != "message" && kind != "notice" {
 			return fmt.Errorf("bad message kind %q", kind)
 		}
 		item.Text, item.Kind = cmd.Text, kind
-	case "control":
-		switch cmd.Action {
-		case "join":
-			item.Kind = "join"
-		case "part":
-			item.Kind, item.Text = "part", cmd.Text
-		case "topic":
-			item.Kind, item.Text = "raw", "TOPIC "+channel+" :"+cmd.Text
-		case "mode":
-			item.Kind, item.Text = "raw", "MODE "+channel+" "+cmd.Text
-		case "raw":
-			item.Kind, item.Text = "raw", cmd.Text
-		default:
-			return fmt.Errorf("unknown control action %q", cmd.Action)
+		if !isChannelName(channel) && (kind == "privmsg" || kind == "message") {
+			d.uiConvAdd(channel) // sending a dm opens it (kv parity)
 		}
+	case "control":
+		// f32: validate before journaling so the client gets the
+		// error synchronously; dispatch re-validates + applies
+		// side effects (whois waits, ui list) at send time, so a
+		// journal replay after restart behaves the same.
+		if _, err := d.buildControl(mid, channel, cmd.Action, cmd.Text, user); err != nil {
+			return err
+		}
+		item.Kind, item.Text = "control", cmd.Text
+		item.Raw["action"] = cmd.Action
 	default:
 		return fmt.Errorf("unknown command type %q", cmd.Type)
 	}

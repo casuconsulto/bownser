@@ -96,6 +96,15 @@ type Daemon struct {
 	inFlightMu sync.Mutex
 	inFlight   map[string]bool
 
+	// f24 recent ring + ui conversation list; f32 whois/away waits
+	recentMu   sync.Mutex
+	recent     map[string][]*irc.Event
+	uiMu       sync.Mutex
+	uiConvs    map[string]bool
+	cmdMu      sync.Mutex
+	whoisWaits map[string]whoisWait
+	awayWait   whoisWait
+
 	runningMu sync.Mutex
 	running   bool
 	cancel    context.CancelFunc
@@ -166,6 +175,7 @@ func New(opts Options) *Daemon {
 	d.initSendQueue()
 	d.initArchive()
 	d.openOutboxStore()
+	d.loadUIConversations()
 	// f20/f21 api server exists from construction so publish
 	// points never nil-check transport state; listener itself
 	// starts only when configured (startAPI).
@@ -224,8 +234,30 @@ func (d *Daemon) lastActivity() time.Time {
 // HandleEvent is _handle_irc_event: activity, membership, dm
 // tagging, prefix stamp, ndjson, names short-circuit, burst.
 func (d *Daemon) HandleEvent(ev *irc.Event) error {
+	if ev.Type == "numeric" {
+		return nilOrErr(d.handleNumeric(ev))
+	}
 	if ev.Type == "privmsg" || ev.Type == "action" || ev.Type == "notice" {
 		d.touchActivity()
+		// inbound dm opens a ui conversation (kv ingest parity)
+		if ev.Channel == "" && nickRe.MatchString(ev.Nick) &&
+			!strings.EqualFold(ev.Nick, d.client.Nick()) {
+			d.uiConvAdd(ev.Nick)
+		}
+	}
+	if ev.Type == "nick" && strings.EqualFold(ev.Nick, d.client.Nick()) {
+		// own nick changed (/nick or server): track it so status,
+		// echoes, and self-detection stay true.
+		newNick := ev.Target
+		if newNick == "" {
+			newNick = ev.Text
+		}
+		if newNick != "" {
+			d.client.SetNick(newNick)
+			if d.apiServer != nil {
+				d.apiServer.PublishStatus()
+			}
+		}
 	}
 
 	d.stateMu.Lock()
@@ -281,6 +313,9 @@ func (d *Daemon) appendToIngest(events []*irc.Event) {
 			ev = &clone
 		}
 		ingestEvents = append(ingestEvents, ev)
+		if conv := conversationForEvent(ev); conv != "" {
+			d.recordRecent(conv, ev)
+		}
 		d.publishEvent(ev)
 	}
 	d.bufferMu.Lock()

@@ -159,7 +159,17 @@ func ParseLine(line string) *Event {
 		ev.Target = args[1]
 
 	default:
-		return nil
+		// f32: modelled numerics (whois/away replies) become
+		// numeric events for the daemon to surface as system
+		// rows; every other numeric stays dropped, as before.
+		switch command {
+		case "301", "305", "306", "311", "312", "313", "317",
+			"318", "319", "401", "671":
+			ev.Type = "numeric"
+			ev.Extra = map[string]any{"code": command, "args": args}
+		default:
+			return nil
+		}
 	}
 	return ev
 }

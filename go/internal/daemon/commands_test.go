@@ -130,13 +130,13 @@ func TestControlCommandValidation(t *testing.T) {
 		{"op", "bad nick!"},
 		{"kick", "#channel"},
 		{"ban", "a b"},
-		{"mode", "m"},           // no +/-
-		{"mode", "+m\r\nQUIT"},  // injection
-		{"topic", "x\r\nQUIT"},  // injection
+		{"mode", "m"},          // no +/-
+		{"mode", "+m\r\nQUIT"}, // injection
+		{"topic", "x\r\nQUIT"}, // injection
 		{"nick", "bad nick"},
 		{"whois", "a b"},
 		{"invite", "#chan"},
-		{"quote", "QUIT :bye"},  // daemon protection
+		{"quote", "QUIT :bye"}, // daemon protection
 		{"quote", "quit"},
 		{"quote", "SQUIT server"},
 		{"quote", "PING\r\nQUIT"},
@@ -175,8 +175,8 @@ func TestSlashInterceptCommands(t *testing.T) {
 	send("s5", "/notice carol hey")
 	send("s6", "/quote PING :x")
 	send("s7", "/unknowncmd hello") // unknown slash stays chat
-	send("s8", "//op alice")         // escaped slash is chat
-	send("s9", ":np")                // tcpbot channel command stays chat
+	send("s8", "//op alice")        // escaped slash is chat
+	send("s9", ":np")               // tcpbot channel command stays chat
 	lines := got()
 	want := []string{
 		"MODE #tcpdirect +o alice",
@@ -225,10 +225,11 @@ func TestWhoisAndAwayNumericsSurfaceAsSystemRows(t *testing.T) {
 		}
 		d.HandleEvent(ev)
 	}
-	msgs, found := d.Recent(conv, 100)
+	raw, found := d.Recent(conv, 100)
 	if !found {
 		t.Fatal("recent not found")
 	}
+	msgs := raw.([]*irc.Event)
 	var texts []string
 	for _, m := range msgs {
 		if m.Type == "system" {
@@ -255,7 +256,8 @@ func TestRecentRingAndDMConversation(t *testing.T) {
 	d.HandleEvent(&irc.Event{ID: "dm1", TS: 100, Type: "privmsg", Nick: "alice", Target: "test_bouncer", Text: "hi oz"})
 	d.HandleEvent(ev("c1", 101, "privmsg", "#tcpdirect", "bob", "hello"))
 	convDM := "irc:" + d.cfg.IRCServer + ":alice"
-	msgs, found := d.Recent(convDM, 10)
+	raw, found := d.Recent(convDM, 10)
+	msgs, _ := raw.([]*irc.Event)
 	if !found || len(msgs) != 1 || msgs[0].Text != "hi oz" {
 		t.Fatalf("dm recent = %v found=%v", msgs, found)
 	}

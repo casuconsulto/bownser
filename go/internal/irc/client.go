@@ -65,6 +65,15 @@ func (c *Client) Nick() string {
 	return c.nick
 }
 
+// SetNick tracks an own-nick change confirmed by the server
+// (f32 /nick): status, echoes, and reconnect registration all
+// read Nick(), so one setter keeps them true.
+func (c *Client) SetNick(nick string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nick = nick
+}
+
 func (c *Client) IsConnected() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -68,6 +68,12 @@ func FormatIRCCommand(kind, channel, text string) []string {
 			return []string{"PART " + channel + " :" + reason}
 		}
 		return []string{"PART " + channel}
+	case "notice":
+		var out []string
+		for _, line := range SanitizeAndSplit(text) {
+			out = append(out, "NOTICE "+channel+" :"+line)
+		}
+		return out
 	case "action":
 		var out []string
 		for _, line := range SanitizeAndSplit(text) {

@@ -34,19 +34,28 @@ func (d *Daemon) Conversations() []apiserver.Conversation {
 	d.stateMu.Unlock()
 	seen := map[string]bool{}
 	var out []apiserver.Conversation
+	ui := map[string]bool{}
+	for _, ch := range d.uiConvList() {
+		ui[ch] = true
+	}
 	add := func(channel string, users int) {
 		if seen[channel] {
 			return
 		}
 		seen[channel] = true
+		dm := !strings.HasPrefix(channel, "#") && !strings.HasPrefix(channel, "&")
+		if dm && users == 0 {
+			users = 1
+		}
 		out = append(out, apiserver.Conversation{
 			ID:       d.conversationID(channel),
 			Protocol: "irc",
 			Server:   d.cfg.IRCServer,
 			Channel:  channel,
 			Users:    users,
-			DM:       !strings.HasPrefix(channel, "#") && !strings.HasPrefix(channel, "&"),
+			DM:       dm,
 			Topic:    topics[channel],
+			UI:       ui[channel],
 		})
 	}
 	for _, ch := range d.cfg.IRCChannels {
@@ -57,6 +66,11 @@ func (d *Daemon) Conversations() []apiserver.Conversation {
 			continue // cleared-channel tombstone, not a conversation
 		}
 		add(ch, len(users))
+	}
+	// f24: ui-list conversations always present (open dms, joined
+	// channels not yet in the snapshot), flagged UI.
+	for ch := range ui {
+		add(ch, len(snap[ch]))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

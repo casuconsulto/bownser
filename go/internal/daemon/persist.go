@@ -135,6 +135,22 @@ func (d *Daemon) dispatch(item outboxstore.Item) {
 	if item.Source == "ws" {
 		d.apiServer.PublishSendState(item.ClientID, "queued")
 	}
+	if item.Kind == "control" {
+		action, _ := item.Raw["action"].(string)
+		user, _ := item.Raw["user"].(string)
+		msg, err := d.executeControl(item.ID, item.Channel, action, item.Text, user)
+		if err != nil {
+			// validated before journal; a replay-time failure is
+			// logged and acked so the journal cannot wedge.
+			d.logf("control %s %q failed at dispatch: %v", action, item.Text, err)
+			d.handleAck([]string{item.ID})
+			return
+		}
+		if msg != nil {
+			d.sendQueue.Enqueue(*msg)
+		}
+		return
+	}
 	if msg := d.submitOutbound(item.ID, item.Channel, item.Text,
 		item.Kind, item.TS, item.Raw); msg != nil {
 		d.sendQueue.Enqueue(*msg)

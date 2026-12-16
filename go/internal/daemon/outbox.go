@@ -83,11 +83,21 @@ func (d *Daemon) handleAck(ids []string) {
 // event (full message text, per sent line — python shape) into
 // ndjson + ingest buffer, with own role prefix at send time.
 func (d *Daemon) handleOutboundEcho(msg sendqueue.Message, line string) {
+	// only chat kinds echo as rows; control/raw/join/part lines
+	// are not messages (f32: MODE/KICK must never render as chat).
+	switch msg.Kind {
+	case "privmsg", "message", "action", "notice", "":
+	default:
+		return
+	}
 	d.touchActivity()
 	now := float64(time.Now().UnixNano()) / 1e9
 	echoType := "privmsg"
 	if msg.Kind == "action" {
 		echoType = "action"
+	}
+	if msg.Kind == "notice" {
+		echoType = "notice"
 	}
 	d.stateMu.Lock()
 	prefix := d.state.PrefixFor(msg.Channel, d.client.Nick())
@@ -104,6 +114,7 @@ func (d *Daemon) handleOutboundEcho(msg sendqueue.Message, line string) {
 		Prefix:  &prefix,
 	}
 	d.logNDJSON(echo)
+	d.recordRecent(msg.Channel, echo)
 	d.publishEvent(echo)
 	d.bufferMu.Lock()
 	if len(d.buffer) >= d.bufferCap {
@@ -235,6 +246,18 @@ func (d *Daemon) submitOutbound(mid, channel, text, kind string, ts *float64, ra
 			if d.opts.Intercept(mid, channel, text, ack) {
 				return nil
 			}
+		}
+		// f32: known slash commands execute as control events;
+		// unknown slash falls through as chat (parity). // is an
+		// escaped literal slash.
+		if strings.HasPrefix(strings.TrimSpace(text), "//") {
+			return &sendqueue.Message{
+				ID: mid, Channel: channel, Kind: kind, TS: ts, Extra: raw,
+				Text: strings.TrimSpace(text)[1:],
+			}
+		}
+		if action, arg, ok := parseSlashCommand(text); ok {
+			return d.slashToMessage(mid, channel, action, arg)
 		}
 		// /ai is consumed too: relayed to a tacitus worker via
 		// bidipoqo, never sent to irc as chat
