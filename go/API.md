@@ -615,3 +615,62 @@ mark_read{conversation,event_id}, ping. fan-out is per-user
 (oz also mirrors tacitus read-only, f31); writes are own-user
 only (403 cross-user). deck module = one more client of this
 contract; no daemon change needed for read/send/ws parity.
+
+## f34 slice 1 typing autocomplete (built + DEPLOYED dec 16 2026, oz go 17:19 cst)
+
+- `POST /complete {conversation, prefix, mode:"inline"}` ->
+  `{ok, completion, source: model|retrieval|none, reason?}`;
+  `GET|POST /complete/prefs {enabled}` per-user opt-in, default
+  off, persisted `<LOG_DIR>/complete-corpus/prefs.json` 0600.
+  session-user scoped: corpus is always the acting user's own;
+  naming another user/conversation 403, machine 403, reply mode
+  400 (slice 2), per-user cap 300/min (429), `/complete` has its
+  own per-ip bucket (900/min). kill switch `BOWNSER_COMPLETE=off`.
+  requests are not ledgered.
+- corpus: own messages only, archive namespaces (privmsg/action
+  by own nick, art excluded) + sent-ledger; dedupe; commands,
+  bot invocations, url-only, quoted, art, paste-length excluded.
+  stored `<LOG_DIR>/complete-corpus/<user>.ndjson` 0600 outside
+  git, cap 20000 docs/user, counts only in logs. refresh:
+  startup (async) + hourly + on opt-in + on-send append at the
+  f33 ack seam. live counts dec 16: oz 300, tacitus 13 (ec2
+  archive dec 2-16 is the bound).
+- retrieval: in-daemon tf-idf inverted index (compact int32
+  postings), tail-weighted query tokens, phrase-containment
+  bonus; top-4 few-shot examples. exact-prefix corpus
+  continuation is the retrieval fallback when the model leg
+  times out/down. confidence-gated trim: short or
+  retrieval-agreeing completions ship whole, else first word.
+- model leg: daemon (ec2 api host) -> `https://cloud.
+  casuconsulto.click/harness` (cloud caddy leg, source-ip locked
+  to the api host, same leg the relay uses; daemon does not use
+  the public relay route or its deck caps) -> 343-harness
+  loopback on cloudzy -> lenovo ollama over tailnet. explicit
+  model `lfm2:latest` (`BOWNSER_COMPLETE_MODEL`), never autopick;
+  cloud-namespaced model ids refused in code. harness never
+  exposed publicly by this feature.
+- latency, measured live dec 16 (tacitus opt-in, 20 calls):
+  model leg 1.2-4.2s raw; at the spec'd 800ms cap 0/20 landed.
+  code default stays 800ms; ec2 `.env` sets
+  `BOWNSER_COMPLETE_TIMEOUT_MS=2000` (documented deviation):
+  7/20 model completions landed (successful p50 ~1.28s, min
+  523ms), 13/20 empty at cap, p50 overall 2001ms. perceived
+  ~300ms budget is not met by this path today; ghost is
+  pause-triggered and stale-dropped client-side. oz eyeball
+  decides whether 2s ghost feel is acceptable or the cap/model
+  path changes (warmup ping, streaming, smaller/faster model
+  are the named levers, none built).
+- deployed: daemon a983f7c on ec2, brain restart only (holder
+  pid unchanged, irc presence never dropped; split mode was
+  already live at de31f39). rollback binaries
+  bownser.bak-de31f39-pre-f34 + .env.bak-pre-f34 on ec2.
+  verified: public unauthed 401, oz+tacitus connected, oz prefs
+  default off + disabled completion, tacitus opt-in persisted,
+  cross-user 403 live. no channel sends as proof.
+- hardchats ghost ui 44cad89: preview token
+  hardchats-p76l5mfthfsa4e4vis4jfhkdgi verified live via driver,
+  switch untouched (preview/dev; canonical serves preview ui).
+  mirror-render ghost, debounce 150ms, abort+seq guard, tab
+  accept, esc sticks, accept chip for phone, settings toggle.
+  oz eyeball owed: desktop tab feel, phone chip + mirror
+  alignment/wrapping, opt-in flow, ghost latency feel.
