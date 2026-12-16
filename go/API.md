@@ -674,3 +674,28 @@ contract; no daemon change needed for read/send/ws parity.
   accept, esc sticks, accept chip for phone, settings toggle.
   oz eyeball owed: desktop tab feel, phone chip + mirror
   alignment/wrapping, opt-in flow, ghost latency feel.
+
+### f34 slice 3 lora assessment + pipeline (dec 16 2026, not trained)
+
+- verdict: feasible on the lenovo (ryzen 5 5500u 6c/12t, 40gb,
+  vega igpu shared, cpu-only) inside ~2h, but ollama cannot
+  serve an lfm2 lora adapter: safetensors ADAPTER only ever
+  covered llama/mistral/gemma, and ollama >=0.34.1 removed
+  ADAPTER entirely. serving route is merged gguf:
+  peft train -> merge -> llama.cpp convert_hf_to_gguf (lfm2 arch
+  supported) -> llama-quantize Q8_0 -> `ollama create lfm2-oz`,
+  explicit `BOWNSER_COMPLETE_MODEL=lfm2-oz:latest`, rollback =
+  flip back. merged weights are corpus-derived, lenovo-only.
+- corpus: oz 300 docs is a style nudge, not a voice transplant;
+  retrieval+few-shot stays load-bearing. no deeper scrollback
+  exists (cloudzy logs/irc-*.ndjson starts 2026-12-02); growth
+  ~21 kept docs/day, ~1k docs in ~5 weeks for a stabler shift.
+- pipeline built in go/tools/complete-lora/ (prep.py corpus
+  export -> prompt/plain/holdout jsonl, train_lora.py cpu peft
+  + dry-run/benchmark/merge, Modelfile.example, requirements,
+  synthetic-only tests 6 green). synthetic 300-doc dry-run:
+  810 prompt examples, est 65-119min on LFM2-1.2B (700m 38-69,
+  350m 19-35); benchmark on lenovo gates the real run. nothing
+  trained on real corpus, corpus has not moved; exact oz-run
+  steps + ranked options in go/tools/complete-lora/README.md.
+  cloud training remains oz-decision stop gate, not needed.
