@@ -1,0 +1,10 @@
+# corpus-derived material never enters git: training data,
+# adapters, merged weights, ggufs. contents are oz's messages
+# or weights trained on them.
+*.jsonl
+out/
+*.gguf
+*.safetensors
+adapter/
+merged/
+data/

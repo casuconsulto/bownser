@@ -1,0 +1,11 @@
+# f34 slice 3 serving: merged gguf, NOT an adapter.
+# ollama ADAPTER cannot serve lfm2 (arch never supported for
+# safetensors adapters; ADAPTER removed entirely in ollama
+# >=0.34.1). train -> merge -> convert_hf_to_gguf -> quantize,
+# then: ollama create lfm2-oz -f Modelfile
+# chat template rides in the gguf metadata from the tokenizer;
+# do not hand-write a TEMPLATE here unless `ollama show lfm2-oz`
+# proves it missing. sampling params are set per-request by the
+# daemon/harness (temperature 0.2, stop newline, max 16 tokens),
+# so none are baked in.
+FROM ./lfm2-oz-q8_0.gguf
