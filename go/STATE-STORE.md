@@ -1,73 +1,33 @@
 # irc state store — central layout/prefs for la.irc + hardchats
 
-spec, dec 16 2026 ~16:05 cst. oz asked for drag-to-reorder /
-grouping of chat rooms in la.irc (casu-deck wpf module) and the
-same in the hardchats web interface, dia tab groups as the
-reference feel, and asked whether a central store of
-functionality/elements both clients read — each handling its own
-implementation — is possible. this is that spec. discussion
-settled the model below; build sequencing at the end. nothing
-here is built yet.
+status: spec, not built. clients: la.irc (casu-deck) and
+hardchats web. store owner: bownser daemon.
 
-oz's calls, dec 16 16:05 cst:
+## purpose
 
-- pinning floats above everything, with a divider between the
-  pinned section and the regular list.
-- things can be pinned by dragging them into the pinned section
-  (not only via a menu toggle).
-- nav: alt+up / alt+down go back / forward through
-  conversations.
-- dms and rooms are derived default buckets, not explicit
-  groups.
-- rooms and dms are separate object types and never intermingle
-  (oz, dec 16 16:06 cst): all dms go in the dm bucket, all
-  rooms in the rooms bucket, the buckets are special, and no
-  group or section mixes the two types — even though underneath,
-  per the protocol, a message to a room is just a privmsg with
-  a room identifier as the target. terminology in this spec:
-  a **room** is a channel object, a **dm** is a privmsg
-  conversation object; "entry" means either. the daemon api
-  still calls both conversations and the id format is shared —
-  the type split is a layout/model rule, not a wire change.
-
-## why central, and what "central" means
-
-current state, checked dec 16: hardchats keeps prefs in
-localStorage (`describeImages.v2`, `preserveFilename.v1`,
-`hardchatsLastSeen.v1`) and renders a flat conversation list
-(`renderChannels` in app.js, dm = a css class). la.irc keeps
-prefs in the local ini `[bouncer]` section (`ansi_inline`,
-`describe_images`, `preserve_filename`, `notify.json`). the
-describe/preserve toggles exist on both sides with separate
-storage; notify rules exist deck-side only. that is the drift
-this store exists to kill, and layout (order/groups/pins) would
-drift worse because it is state oz arranges by hand — divergence
-there is visible.
-
-central splits in two layers:
+one central store both clients read and write, so arrangement
+and preferences agree between la.irc and hardchats instead of
+living in per-client storage (ini on the deck, localStorage on
+web) and drifting. two layers:
 
 1. **shared state** — named, typed, versioned documents on the
-   bownser daemon (this spec). the daemon is already
-   authoritative for conversations, conversation ids are already
-   stable (`irc:<user>:<server>:<channel>`, legacy
-   `irc:<server>:<channel>` = oz), and there is already an
-   authed ws channel with monotonic seq. layout references
-   conversation ids only, never copies conversation data.
-2. **shared definitions** — the semantics both clients must
-   agree on (this document's model + render algorithm, later the
-   slash-command registry, notify modes, irc formatting) live as
-   schema + conformance fixtures both implementations test
-   against. themes-repo / bacchus-nauer pattern. ui elements and
-   drag interaction do **not** centralize: wpf drag and web drag
-   are different animals, and shared widgets across them means
-   lowest-common-denominator in both. central store of meaning,
-   native implementation of feel.
+   bownser daemon (this spec). the daemon is authoritative for
+   conversations; conversation ids are stable
+   (`irc:<user>:<server>:<channel>`, legacy
+   `irc:<server>:<channel>` = oz). documents reference ids
+   only, never copy conversation data.
+2. **shared definitions** — semantics both clients must agree
+   on (this model + render algorithm; later slash-command
+   registry, notify modes, irc formatting) as schema +
+   conformance fixtures both implementations test against.
+   ui elements and drag interaction stay native per client;
+   no shared widget code across wpf and web.
 
-non-goals: shared widget code, nested groups (flat only, like
-dia), multi-user shared groups, crdt/merge machinery (one user,
-two clients — rev check is enough), per-client view state in
-the store (selection, scroll, collapsed groups stay local; see
-below).
+features in scope: drag to reorder entries and groups, typed
+groups, derived rooms/dms buckets, pinned section, per-channel
+notify and toggles as later documents. non-goals: nested
+groups, multi-user shared groups, merge/crdt machinery,
+per-client view state in the store.
 
 ## the layout document
 
@@ -112,10 +72,7 @@ model rules:
   by the daemon's `dm` flag when the entry is known, and for
   unknown ids (parted room, closed dm) by the target segment
   of the id: `#`/`&`-prefixed = room, otherwise dm. type is
-  immutable — an entry never changes tree. underneath both are
-  privmsg targets and a msg broadcasts to all proper clients
-  either way; the split is in the model and the interface, not
-  the protocol or the fan-out.
+  immutable — an entry never changes tree.
 - **derived buckets, special ones.** `$rooms` and `$dms` are
   the special bucket of each tree: every entry of that type
   not in a user group and not pinned is in its bucket, by
@@ -156,8 +113,8 @@ model rules:
   at the drop position, or the top of its type block if
   unpinned via menu. pinning an entry pulls it out of its
   group/bucket; unpinning returns it to its bucket at the end
-  (v1 does not remember the former group — known fork, add
-  `return_to` later if it bites).
+  (v1 does not remember the former group; `return_to` is
+  the possible upgrade).
 - **type blocks.** the regular list renders the two trees as
   blocks in `type_order` (default rooms, then dms). dragging
   the `$dms` bucket header above the rooms block swaps
@@ -181,9 +138,7 @@ model rules:
   the full `irc:oz:...` form by the server on write.
 - **collapsed is view state, not layout.** whether a group is
   collapsed, what's selected, and scroll position stay
-  per-client local (ini / localStorage). collapsing a group on
-  the phone must not collapse it on the deck. (this refines the
-  first relay, which had collapsed in the doc.) group and
+  per-client local (ini / localStorage). group and
   bucket headers roll up unread + mention badges in both
   clients, so a collapsed group with a mention still shouts.
 
@@ -332,9 +287,7 @@ conversations, expect: {pinned: [...ids], regular: [...ids],
 nav: [...ids]}} — ids in exact render sequence, which also
 pins the no-intermingling rule`, the flattened render the algorithm must
 produce. contract tests cross the seam: daemon validates what
-clients write, clients render what fixtures say. (dec 14
-lesson: both sides unit-testing their own assumptions is how
-`oztoken` vs `token` shipped.)
+clients write, clients render what fixtures say.
 
 ## sequencing
 
@@ -353,7 +306,7 @@ each step lands usable on its own: daemon alone changes
 nothing visible; la.irc alone already syncs with itself across
 restarts; web joins when ready and inherits oz's arrangement.
 
-## open questions (defaults chosen, oz can overrule)
+## open questions
 
 - pinned buckets: out in v1 (above). default stands unless oz
   reaches for it.
