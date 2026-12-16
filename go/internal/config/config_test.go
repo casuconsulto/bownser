@@ -94,10 +94,13 @@ func TestDefaults(t *testing.T) {
 		ArtModelShadowEnabled:   true,
 		ArtModelShadowLogPath:   "logs/art-model-shadow.ndjson",
 		ArtModelShadowMaxBytes:  10 * 1024 * 1024,
-		OutboxMaxPending:        5000,                    // f22
-		ArchiveBase:             "http://127.0.0.1:8014", // f23
-		PrimaryUser:             "oz",                    // f27
-		LedgerMaxBytes:          8 << 20,                 // f33
+		OutboxMaxPending:        5000,                                       // f22
+		ArchiveBase:             "http://127.0.0.1:8014",                    // f23
+		PrimaryUser:             "oz",                                       // f27
+		LedgerMaxBytes:          8 << 20,                                    // f33
+		CompleteHarnessURL:      "https://cloud.casuconsulto.click/harness", // f34
+		CompleteModel:           "lfm2:latest",                              // f34
+		CompleteTimeoutMS:       800,                                        // f34
 		HolderBuffer:            10000,
 		ArchiveFlushIntervalSec: 3600, LogDir: "logs",
 	}
@@ -203,5 +206,39 @@ func TestKVKillSwitchesAndMCPToken(t *testing.T) {
 	}
 	if cfg.APIMCPToken != "mcp-tok" {
 		t.Errorf("mcp token not read from env")
+	}
+}
+
+func TestCompleteConfig(t *testing.T) {
+	empty := func(string) (string, bool) { return "", false }
+	cfg := FromEnv("/nonexistent/.env", empty)
+	if cfg.CompleteDisabled {
+		t.Errorf("complete must default enabled (per-user opt-in is the gate)")
+	}
+	if cfg.CompleteModel != "lfm2:latest" {
+		t.Errorf("default model = %q, want explicit lfm2:latest", cfg.CompleteModel)
+	}
+	if cfg.CompleteHarnessURL != "https://cloud.casuconsulto.click/harness" {
+		t.Errorf("default harness url = %q", cfg.CompleteHarnessURL)
+	}
+	env := map[string]string{
+		"BOWNSER_COMPLETE":             "off",
+		"BOWNSER_COMPLETE_MODEL":       "lfm2:latest",
+		"BOWNSER_COMPLETE_HARNESS_URL": "http://127.0.0.1:8085/",
+		"BOWNSER_COMPLETE_DIR":         "/tmp/corpus",
+		"BOWNSER_COMPLETE_TIMEOUT_MS":  "600",
+	}
+	cfg = FromEnv("/nonexistent/.env", func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	})
+	if !cfg.CompleteDisabled {
+		t.Errorf("BOWNSER_COMPLETE=off must kill the feature")
+	}
+	if cfg.CompleteHarnessURL != "http://127.0.0.1:8085" {
+		t.Errorf("harness url trailing slash not trimmed: %q", cfg.CompleteHarnessURL)
+	}
+	if cfg.CompleteDir != "/tmp/corpus" || cfg.CompleteTimeoutMS != 600 {
+		t.Errorf("complete dir/timeout not read: %+v", cfg)
 	}
 }

@@ -77,6 +77,21 @@ type Config struct {
 	KVOutboxDisabled bool // BOWNSER_KV_OUTBOX=off
 	KVIngestDisabled bool // BOWNSER_KV_INGEST=off
 
+	// f34 typing autocomplete. per-user opt-in (default off,
+	// persisted daemon-side) is the real gate; BOWNSER_COMPLETE=off
+	// is the env kill switch. model leg: 343-harness explicit
+	// local model, never autopick, never cloud. default harness
+	// url is the ip-locked cloud caddy leg reachable from the ec2
+	// api host (relay/harness.js topology); point it at
+	// http://127.0.0.1:8085 if the harness ever moves on-host.
+	// CompleteDir empty = <LogDir>/complete-corpus; "off" =
+	// in-memory corpus only, nothing persisted.
+	CompleteDisabled   bool   // BOWNSER_COMPLETE=off
+	CompleteHarnessURL string // BOWNSER_COMPLETE_HARNESS_URL
+	CompleteModel      string // BOWNSER_COMPLETE_MODEL, default lfm2:latest
+	CompleteDir        string // BOWNSER_COMPLETE_DIR
+	CompleteTimeoutMS  int    // BOWNSER_COMPLETE_TIMEOUT_MS, default 800
+
 	// f22 persistent outbox journal. empty path = default
 	// <LogDir>/outbox-journal.ndjson; "off" disables (f21
 	// in-memory behavior, labeled in daemon log).
@@ -327,6 +342,13 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		APITrustProxy:    ParseBool(get("BOWNSER_API_TRUST_PROXY"), false),
 		KVOutboxDisabled: !parseOnOff(get("BOWNSER_KV_OUTBOX")),
 		KVIngestDisabled: !parseOnOff(get("BOWNSER_KV_INGEST")),
+
+		CompleteDisabled: !parseOnOff(get("BOWNSER_COMPLETE")),
+		CompleteHarnessURL: strings.TrimRight(
+			getOr("BOWNSER_COMPLETE_HARNESS_URL", "https://cloud.casuconsulto.click/harness"), "/"),
+		CompleteModel:     getOr("BOWNSER_COMPLETE_MODEL", "lfm2:latest"),
+		CompleteDir:       getOr("BOWNSER_COMPLETE_DIR", ""),
+		CompleteTimeoutMS: ParseInt(get("BOWNSER_COMPLETE_TIMEOUT_MS"), 800),
 
 		ArchiveBase: strings.TrimRight(
 			getOr("BOWNSER_ARCHIVE_BASE", "http://127.0.0.1:8014"), "/"),
