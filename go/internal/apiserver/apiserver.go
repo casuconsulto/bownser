@@ -57,6 +57,7 @@ type Conversation struct {
 	Channel  string `json:"channel"`
 	Users    int    `json:"users"`
 	DM       bool   `json:"dm,omitempty"`
+	Topic    string `json:"topic,omitempty"` // f23
 }
 
 // State is what the daemon exposes; f23 grows this surface.
@@ -102,17 +103,20 @@ type Options struct {
 	ConnBuffer int
 	// PublishLimitPerMinute per ws connection (zero = 120).
 	PublishLimitPerMinute int
-	Logf                  func(format string, args ...any)
-	Now                   func() time.Time // tests
+	// f23 history/search backend; nil = 503 archive unavailable.
+	Archive Archive
+	Logf    func(format string, args ...any)
+	Now     func() time.Time // tests
 }
 
 type Server struct {
-	opts    Options
-	secret  string
-	limiter *limiter
-	http    *http.Server
-	mu      sync.Mutex // hub (pubsub.go)
-	hub     *hub
+	opts      Options
+	secret    string
+	limiter   *limiter
+	http      *http.Server
+	mu        sync.Mutex // hub (pubsub.go)
+	hub       *hub
+	startedAt time.Time
 }
 
 func New(opts Options) *Server {
@@ -132,7 +136,7 @@ func New(opts Options) *Server {
 	if secret == "" {
 		secret = opts.PasscodeHash
 	}
-	return &Server{opts: opts, secret: secret, limiter: newLimiter(opts.Now)}
+	return &Server{opts: opts, secret: secret, limiter: newLimiter(opts.Now), startedAt: opts.Now()}
 }
 
 // Configured reports whether any auth material exists. The
@@ -148,6 +152,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", s.authed(s.handleHealth))
 	mux.HandleFunc("GET /status", s.authed(s.handleStatus))
 	mux.HandleFunc("GET /conversations", s.authed(s.handleConversations))
+	mux.HandleFunc("GET /channels", s.authed(s.handleChannels))
+	mux.HandleFunc("GET /users", s.authed(s.handleUsers))
+	mux.HandleFunc("GET /history", s.authed(s.handleHistory))
+	mux.HandleFunc("GET /search", s.authed(s.handleSearch))
 	mux.HandleFunc("GET /ws", s.authed(s.handleWS))
 	// everything else: auth first, then 404 (no route oracle).
 	mux.HandleFunc("/", s.authed(func(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +329,32 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 // --- endpoints --------------------------------------------------
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"ok": true})
+	st := Status{}
+	if s.opts.State != nil {
+		st = s.opts.State.Status()
+	}
+	arch := map[string]any{"configured": false}
+	if s.opts.Archive != nil {
+		arch = map[string]any{"configured": true, "ok": false}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if health, err := s.opts.Archive.Health(ctx); err == nil {
+			arch = map[string]any{"configured": true, "ok": true}
+			for k, v := range health {
+				if k != "ok" {
+					arch[k] = v
+				}
+			}
+		} else if s.opts.Logf != nil {
+			s.opts.Logf("api: archive health failed: %v", err)
+		}
+	}
+	// daemon health is 200 even when archive is down: archive
+	// state is reported, not conflated (f24 granular states).
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "connected": st.Connected,
+		"version": st.Version, "archive": arch,
+	})
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -334,7 +367,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "nick": st.Nick, "server": st.Server,
 		"connected": st.Connected, "version": st.Version,
-		"conversations": convs,
+		"conversations":      convs,
+		"uptime_sec":         int64(s.opts.Now().Sub(s.startedAt).Seconds()),
+		"archive_configured": s.opts.Archive != nil,
 	})
 }
 
