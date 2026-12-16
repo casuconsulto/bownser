@@ -675,6 +675,81 @@ contract; no daemon change needed for read/send/ws parity.
   oz eyeball owed: desktop tab feel, phone chip + mirror
   alignment/wrapping, opt-in flow, ghost latency feel.
 
+### f34 slice 2 whole-reply suggestion (built + DEPLOYED dec 16 2026)
+
+- `POST /complete {conversation, prefix, mode:"reply"}` ->
+  `{ok, completion, source: model|none, reason?}`. one whole
+  suggested reply for an empty/near-empty composer (seed prefix
+  <= 40 chars, kept in the returned reply; conversation
+  required). same auth/opt-in/kill/cross-user rules as inline;
+  reply is write-side (`authorizeConversation`), so oz's
+  read-only tacitus view cannot mint suggestions as tacitus.
+  rate: shared 300/min bucket plus a reply sub-cap 30/min
+  (each press holds the model for seconds). not ledgered,
+  never sends.
+- context decision: server-side, never a client transcript
+  (fabricable/stale/cross-user, zero gain — the daemon holds
+  the authoritative tail). client sends only
+  {conversation, prefix, mode}; a body `context` field is
+  ignored. context = last 12 privmsg/action lines merged from
+  the recent ring + archive history (archive covers a fresh
+  brain restart — proven live, ring was empty — ring covers
+  archive lag), deduped by ts/nick/text, art/state rows
+  dropped, own lines marked by echo or configured nick,
+  channel topic included. no other-party line = empty
+  `reason:"no_context"`, model not called.
+- retrieval/generation: tf-idf query = recent other-party
+  text + topic, top-4 own messages as voice examples (same
+  index as ghost), explicit `lfm2:latest` only, 64-token
+  budget, one line, trim gate (quotes/label stripped,
+  320 chars / 48 words cap, seed restored). prompt says write
+  a new message, do not repeat an example verbatim (live:
+  tacitus's 13-doc corpus echoed an example until nudged).
+  timeout/down/no-model = empty, no retrieval fallback — a
+  verbatim past message is not a reply to this conversation.
+- timeout: `BOWNSER_COMPLETE_REPLY_TIMEOUT_MS`, code default
+  6000 (no ec2 `.env` override needed). harness http client
+  timeout is a 15s hang backstop; at 5s it silently ate the
+  reply cap's last second (two live empties at ~5005ms).
+- latency, measured live dec 16 (tacitus opt-in,
+  #hardchats-test context, no sends): first 10 at the 5s
+  client cap 8/10 landed, p50 755ms; after the backstop fix
+  10/10 landed, min 542ms p50 614ms max 5327ms (cold first
+  call); after the prompt nudge 5/5, 568-1090ms, no verbatim
+  corpus doc. warm presses are sub-second; cold/model-busy
+  presses run to the 6s cap and answer empty past it.
+- deployed: daemon aa14a3f on ec2 (4b8ca4d config, d325f7b
+  complete pkg, 03ae907 endpoint, f8dd8fb http timeout,
+  aa14a3f prompt), brain restarts only, holder pid 1198027
+  unchanged across all three, irc presence never dropped.
+  rollback bownser.bak-7ef32a7-pre-f34s2 (+
+  .bak-03ae907-pre-httptimeout). verified live: public
+  unauthed 401, tacitus prefs enabled + status connected
+  version aa14a3f, cross-user reply 403, prefs.json shows
+  tacitus the only opt-in (oz off, untouched), inline sanity
+  still model-sourced. go test ./... green.
+- hardchats reply ui cfbde7f: preview token
+  hardchats-7btyt6lgaq7zyx75x6hwrkb6oe verified live via
+  driver (commit cfbde7f in the token file), switch untouched
+  (preview/dev since dec 13). affordance: ✦ reply chip on the
+  empty composer (40px tap target) or ctrl+. (ctrl+space
+  rejected: macos input-source switching; alt+space is the
+  windows window menu). suggestion card overlays above the
+  composer, distinct from ghost; loading card with spinner +
+  "suggesting a reply… (local model, a few seconds)".
+  deliberate accept only: use-reply tap or ctrl+. again —
+  tab/enter never accept; esc/typing/×/switch/logout/opt-out
+  dismiss + cancel in-flight (abort + seq guard). empty
+  result is an honest card with the reason in plain words.
+  npm test green incl. new reply suite 28/28, ghost 28/28.
+  note: canonical-host curl currently serves older static
+  (no ghost/reply markup) despite switch=preview — preview
+  host is the verified surface; canonical routing is a
+  pre-existing question, not touched here.
+  oz eyeball owed: chip discoverability on phone, card
+  placement vs keyboard, ctrl+. feel, suggestion quality in
+  oz voice (300-doc corpus), cold-press wait feel.
+
 ### f34 slice 3 lora assessment + pipeline (dec 16 2026, not trained)
 
 - verdict: feasible on the lenovo (ryzen 5 5500u 6c/12t, 40gb,
