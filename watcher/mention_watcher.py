@@ -266,6 +266,26 @@ def decode_frame(buf):
     return opcode, payload, buf[off + n:]
 
 
+def proxy_connect_request(host, port, proxy_url):
+    """CONNECT request bytes for an http proxy url, or None.
+    vm egress goes through a proxy (https_proxy env); direct
+    sockets to the api host time out at tls handshake. proxy
+    credentials ride the header only, never logged."""
+    if not proxy_url:
+        return None
+    u = urllib.parse.urlsplit(proxy_url)
+    if not u.hostname:
+        return None
+    lines = ["CONNECT %s:%d HTTP/1.1" % (host, port),
+             "Host: %s:%d" % (host, port)]
+    if u.username:
+        cred = "%s:%s" % (urllib.parse.unquote(u.username),
+                          urllib.parse.unquote(u.password or ""))
+        lines.append("Proxy-Authorization: Basic " +
+                     base64.b64encode(cred.encode()).decode())
+    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
 class WSClient:
     def __init__(self, url, token):
         u = urllib.parse.urlsplit(url)
@@ -279,7 +299,25 @@ class WSClient:
         self.fragments = []
 
     def connect(self):
-        raw = socket.create_connection((self.host, self.port), timeout=15)
+        proxy_url = (os.environ.get("https_proxy") or
+                     os.environ.get("HTTPS_PROXY") or "")
+        connect_req = proxy_connect_request(self.host, self.port, proxy_url) \
+            if self.tls else None
+        if connect_req:
+            pu = urllib.parse.urlsplit(proxy_url)
+            raw = socket.create_connection(
+                (pu.hostname, pu.port or 3128), timeout=15)
+            raw.sendall(connect_req)
+            resp = b""
+            while b"\r\n\r\n" not in resp:
+                chunk = raw.recv(4096)
+                if not chunk:
+                    raise ConnectionError("proxy CONNECT closed")
+                resp += chunk
+            if b" 200" not in resp.split(b"\r\n")[0]:
+                raise ConnectionError("proxy CONNECT refused")
+        else:
+            raw = socket.create_connection((self.host, self.port), timeout=15)
         if self.tls:
             raw = ssl.create_default_context().wrap_socket(
                 raw, server_hostname=self.host)
@@ -483,6 +521,7 @@ class Watcher:
             status = env.get("status") or {}
             if status.get("nick"):
                 self.self_nick = status["nick"]
+            self.state.save()
             log("hello: nick=%s connected=%s conversations=%d last_seq=%s" %
                 (self.self_nick, status.get("connected"),
                  len(env.get("conversations") or []),

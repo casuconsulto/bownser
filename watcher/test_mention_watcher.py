@@ -111,5 +111,18 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(got, payload)
 
 
+class ProxyTest(unittest.TestCase):
+    def test_connect_request_with_auth(self):
+        req = mw.proxy_connect_request(
+            "api.casuconsulto.click", 443,
+            "http://user:pass@proxyhost:3128")
+        self.assertTrue(req.startswith(
+            b"CONNECT api.casuconsulto.click:443 HTTP/1.1\r\n"))
+        self.assertIn(b"Proxy-Authorization: Basic ", req)
+
+    def test_no_proxy_no_request(self):
+        self.assertIsNone(mw.proxy_connect_request("h", 443, ""))
+
+
 if __name__ == "__main__":
     unittest.main()
