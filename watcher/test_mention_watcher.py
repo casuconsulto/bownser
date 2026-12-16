@@ -85,8 +85,9 @@ class WakeTextTest(unittest.TestCase):
         self.assertIn("event_id: e1", text)
         self.assertIn("#hardchats-test", text)
         self.assertIn("earlier line", text)
-        self.assertIn("tacitus_send", text)
-        self.assertIn("channel", text)
+        self.assertIn("irc_send", text)
+        self.assertIn("needs", text)
+        self.assertIn("do not send anything yourself", text)
 
 
 class FrameTest(unittest.TestCase):
