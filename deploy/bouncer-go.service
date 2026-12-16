@@ -1,17 +1,14 @@
-# prepared dec 13 2026 for the go cutover (spec step 5) — NOT installed.
-# mirrors the live python unit (/etc/systemd/system/bouncer.service +
-# 50-memory-cap.conf drop-in, verified read-only dec 13): user oz,
-# working dir /srv/projects/bownser, restart always/5s, memory cap
-# 48M high / 80M max, OOMScoreAdjust -500, start limit 5/300s.
-# env: no EnvironmentFile, parity with python unit — the daemon reads
-# /srv/projects/bownser/.env itself (working directory). plain `run`
-# is the production path (f11); systemd has no tty so the interactive
-# prod-api guard does not fire.
-# cutover: install binary at /srv/projects/bownser/bownser, install
-# this unit as bouncer.service (python unit retained disabled for
-# rollback), daemon-reload, restart. oz approval required.
+# bownser production unit — ec2 since dec 16 2026 (oz ruling: ec2 houses
+# bouncer + tcpbot; warp dropped same day to fund the ram).
+# install: cp deploy/bouncer-go.service /etc/systemd/system/ && systemctl daemon-reload
+# layout: /srv/projects/bownser, user ubuntu. daemon reads .env itself.
+# BOWNSER_API_LISTEN=127.0.0.1:8031 on ec2 (8015 is discourse-preview there);
+# ec2 caddy handle_path /bownser* -> 127.0.0.1:8031.
+# BOUNCER_API_BASE=https://api.casuconsulto.click/api/bouncer (relay on api host).
+# rollback: cloudzy install retained disabled (enable there only after
+# stopping ec2 — never run both, same nicks/archive/ledger).
 [Unit]
-Description=IRC bouncer daemon (bownser, go)
+Description=IRC bouncer daemon (bownser, go) — ec2 since dec 16 2026
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=300
@@ -19,7 +16,7 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-User=oz
+User=ubuntu
 WorkingDirectory=/srv/projects/bownser
 ExecStart=/srv/projects/bownser/bownser run
 Restart=always

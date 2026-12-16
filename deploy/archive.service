@@ -1,16 +1,25 @@
+# hardchats archive unit — ec2 since dec 16 2026, moved with bownser
+# (daemon writes archive/archive.db; archive service reads it, same box).
+# install: cp deploy/archive.service /etc/systemd/system/ && systemctl daemon-reload
+# layout: /srv/projects/bownser, user ubuntu, ARCHIVE_PORT default 8014.
 [Unit]
-Description=Hardchats archive query service (bownser sqlite scrollback/search)
+Description=Hardchats archive query service (bownser sqlite scrollback/search) — ec2 since dec 16 2026
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
-User=oz
+User=ubuntu
 WorkingDirectory=/srv/projects/bownser
 EnvironmentFile=/srv/projects/bownser/archive.env
 ExecStart=/usr/bin/python3 /srv/projects/bownser/archive_service.py
 Restart=always
 RestartSec=5
+MemoryHigh=48M
+MemoryMax=80M
+OOMScoreAdjust=-200
 
 [Install]
 WantedBy=multi-user.target
