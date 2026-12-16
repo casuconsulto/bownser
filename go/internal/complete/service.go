@@ -30,6 +30,9 @@ type Options struct {
 	KillSwitch bool
 	// Timeout caps the model wait (zero = 800ms inline budget).
 	Timeout time.Duration
+	// ReplyTimeout caps the slice-2 whole-reply model wait
+	// (zero = 6s; a deliberate press, not typing).
+	ReplyTimeout time.Duration
 	// Sources per user for corpus extraction/refresh.
 	Sources map[string]UserSources
 	Logf    func(format string, args ...any)
@@ -55,20 +58,23 @@ type userCorpus struct {
 }
 
 type Service struct {
-	dir        string
-	model      Model
-	killSwitch bool
-	timeout    time.Duration
-	sources    map[string]UserSources
-	logf       func(format string, args ...any)
-	now        func() time.Time
+	dir          string
+	model        Model
+	killSwitch   bool
+	timeout      time.Duration
+	replyTimeout time.Duration
+	sources      map[string]UserSources
+	logf         func(format string, args ...any)
+	now          func() time.Time
 
-	ratePerMinute int
+	ratePerMinute      int
+	replyRatePerMinute int
 
-	mu      sync.Mutex
-	enabled map[string]bool
-	corpora map[string]*userCorpus
-	hits    map[string][]time.Time // rate window per user
+	mu        sync.Mutex
+	enabled   map[string]bool
+	corpora   map[string]*userCorpus
+	hits      map[string][]time.Time // rate window per user
+	replyHits map[string][]time.Time // slice-2 reply rate window
 }
 
 func NewService(opts Options) (*Service, error) {
@@ -77,16 +83,24 @@ func NewService(opts Options) (*Service, error) {
 		model:         opts.Model,
 		killSwitch:    opts.KillSwitch,
 		timeout:       opts.Timeout,
+		replyTimeout:  opts.ReplyTimeout,
 		sources:       opts.Sources,
 		logf:          opts.Logf,
 		now:           opts.Now,
 		ratePerMinute: 300, // well above typing rate, cheap refuse past it
-		enabled:       map[string]bool{},
-		corpora:       map[string]*userCorpus{},
-		hits:          map[string][]time.Time{},
+		// a reply press holds the model for seconds; 30/min is
+		// far above deliberate human use, far below a queue flood
+		replyRatePerMinute: 30,
+		enabled:            map[string]bool{},
+		corpora:            map[string]*userCorpus{},
+		hits:               map[string][]time.Time{},
+		replyHits:          map[string][]time.Time{},
 	}
 	if s.timeout <= 0 {
 		s.timeout = 800 * time.Millisecond
+	}
+	if s.replyTimeout <= 0 {
+		s.replyTimeout = 6 * time.Second
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -268,21 +282,31 @@ func (s *Service) Add(user, text string) {
 }
 
 func (s *Service) allowRate(user string) bool {
+	return s.allowWindow(s.hits, user, s.ratePerMinute)
+}
+
+// allowReplyRate is the slice-2 sub-cap on top of the shared
+// typing bucket: each reply press holds the model for seconds.
+func (s *Service) allowReplyRate(user string) bool {
+	return s.allowWindow(s.replyHits, user, s.replyRatePerMinute)
+}
+
+func (s *Service) allowWindow(windows map[string][]time.Time, user string, capPerMinute int) bool {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cutoff := now.Add(-time.Minute)
-	hits := s.hits[user][:0]
-	for _, t := range s.hits[user] {
+	hits := windows[user][:0]
+	for _, t := range windows[user] {
 		if t.After(cutoff) {
 			hits = append(hits, t)
 		}
 	}
-	if len(hits) >= s.ratePerMinute {
-		s.hits[user] = hits
+	if len(hits) >= capPerMinute {
+		windows[user] = hits
 		return false
 	}
-	s.hits[user] = append(hits, now)
+	windows[user] = append(hits, now)
 	return true
 }
 

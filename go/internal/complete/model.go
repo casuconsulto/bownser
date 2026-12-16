@@ -32,7 +32,18 @@ type HarnessModel struct {
 	HTTP      *http.Client
 }
 
+// Complete is the ghost budget: 16 tokens, one short continuation.
 func (m *HarnessModel) Complete(ctx context.Context, user, prompt string) (string, error) {
+	return m.CompleteTokens(ctx, user, prompt, 16)
+}
+
+// CompleteTokens is Complete with an explicit token budget
+// (slice-2 whole reply: 64). stop stays newline either way —
+// one irc line is the unit.
+func (m *HarnessModel) CompleteTokens(ctx context.Context, user, prompt string, maxTokens int) (string, error) {
+	if maxTokens <= 0 {
+		maxTokens = 16
+	}
 	// never cloud: provider-namespaced ids (openrouter/...) are
 	// refused here even if config points at one. local ollama
 	// ids are name:tag.
@@ -44,7 +55,7 @@ func (m *HarnessModel) Complete(ctx context.Context, user, prompt string) (strin
 		"messages": []map[string]string{
 			{"role": "user", "content": prompt},
 		},
-		"max_tokens":  16,
+		"max_tokens":  maxTokens,
 		"stop":        []string{"\n"},
 		"temperature": 0.2,
 		"stream":      false,
