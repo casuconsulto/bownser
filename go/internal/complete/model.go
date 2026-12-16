@@ -1,0 +1,154 @@
+package complete
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Model is the completion model leg. prompt in, raw completion
+// text out; errors/timeouts are the caller's empty-completion
+// path, never surfaced to typing.
+type Model interface {
+	Complete(ctx context.Context, user, prompt string) (string, error)
+}
+
+// HarnessModel calls 343-harness's openai-shaped surface with an
+// explicit local model. route (dec 16 2026): daemon on the ec2
+// api host -> https://cloud.casuconsulto.click/harness (cloud
+// caddy leg, source-ip locked to the api host, handle_path ->
+// harness loopback 127.0.0.1:8085 on cloudzy) -> lenovo ollama
+// over tailnet. the daemon never goes through the public
+// /harness relay route (its 6/min deck caps are for casu-deck,
+// not typing) and never exposes the harness itself.
+type HarnessModel struct {
+	BaseURL   string // e.g. https://cloud.casuconsulto.click/harness
+	ModelName string // explicit, e.g. lfm2:latest
+	HTTP      *http.Client
+}
+
+func (m *HarnessModel) Complete(ctx context.Context, user, prompt string) (string, error) {
+	// never cloud: provider-namespaced ids (openrouter/...) are
+	// refused here even if config points at one. local ollama
+	// ids are name:tag.
+	if m.ModelName == "" || strings.Contains(m.ModelName, "/") {
+		return "", fmt.Errorf("complete: refusing non-local model %q", m.ModelName)
+	}
+	body, err := json.Marshal(map[string]any{
+		"model": m.ModelName,
+		"messages": []map[string]string{
+			{"role": "user", "content": prompt},
+		},
+		"max_tokens":  32,
+		"temperature": 0.2,
+		"stream":      false,
+	})
+	if err != nil {
+		return "", err
+	}
+	url := strings.TrimRight(m.BaseURL, "/") + "/v1/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Harness-Client", "bownser-complete")
+	req.Header.Set("X-Harness-User", user)
+	client := m.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("complete: harness status %d", resp.StatusCode)
+	}
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return "", err
+	}
+	if len(parsed.Choices) == 0 {
+		return "", fmt.Errorf("complete: harness returned no choices")
+	}
+	return parsed.Choices[0].Message.Content, nil
+}
+
+// BuildPrompt: few-shot from retrieved own messages + the prefix.
+// one user message, output-only-the-continuation contract; the
+// trim gate downstream handles a chatty small model.
+func BuildPrompt(prefix string, hits []Hit) string {
+	var b strings.Builder
+	b.WriteString("you autocomplete one person's chat messages in their own voice. ")
+	b.WriteString("examples of messages they actually sent:\n")
+	for _, h := range hits {
+		b.WriteString("- ")
+		b.WriteString(h.Text)
+		b.WriteByte('\n')
+	}
+	b.WriteString("\ncontinue this partial message. output only the words that come next, ")
+	b.WriteString("exactly as they would type them: no quotes, no explanation, no repeating the partial message.\n")
+	b.WriteString("partial: ")
+	b.WriteString(prefix)
+	b.WriteString("\ncontinuation:")
+	return b.String()
+}
+
+// TrimCompletion is the confidence gate: a short completion, or
+// one that agrees with retrieval (its text appears in a retrieved
+// message), ships whole (rest-of-sentence); anything longer
+// ships as first word only. also strips a model echoing the
+// prefix, surrounding quotes, and everything past the first line.
+func TrimCompletion(raw, prefix string, hits []Hit) string {
+	s := raw
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	// echo strip: model repeated the partial message.
+	if strings.HasPrefix(strings.ToLower(s), strings.ToLower(prefix)) && len(s) > len(prefix) {
+		s = s[len(prefix):]
+	}
+	s = strings.Trim(s, "\"'`")
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
+	}
+	// preserve exactly one leading space when the prefix does not
+	// end in whitespace and the model supplied one (word boundary
+	// the typist hasn't typed yet); mid-word completions keep
+	// none.
+	lead := ""
+	if !strings.HasSuffix(prefix, " ") && strings.HasPrefix(s, " ") {
+		lead = " "
+	}
+	words := strings.Fields(trimmed)
+	agree := false
+	low := strings.ToLower(trimmed)
+	for _, h := range hits {
+		if strings.Contains(strings.ToLower(h.Text), low) {
+			agree = true
+			break
+		}
+	}
+	if len(words) <= 4 || len(trimmed) <= 32 || agree {
+		return lead + trimmed
+	}
+	return lead + words[0]
+}
