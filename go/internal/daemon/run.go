@@ -72,11 +72,6 @@ func (d *Daemon) Stop() {
 		cancel()
 	}
 	d.wg.Wait()
-	// cancel /ai polls still waiting on a worker -- shutdown
-	// does not wait out the poll (python stop() same order:
-	// tasks, ai tasks, then the send queue)
-	d.stopAI()
-
 	d.sendQueue.Stop()
 	for _, child := range d.children {
 		child.stopChildLocked()

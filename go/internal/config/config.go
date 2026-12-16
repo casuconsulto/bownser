@@ -27,10 +27,11 @@ type Config struct {
 
 	BouncerAPIBase  string
 	BouncerAPIToken string
-	// bidipoqo machine bearer for the /ai command; empty token =
-	// submit fails and the daemon posts the failure in channel.
-	BidipoqoAPIBase     string
-	BidipoqoSubmitToken string
+	// f30 /ai deprecated shim rollout staging: when non-empty,
+	// the shim intercepts /ai only in these channels (proof in
+	// #hardchats-test before #tcpdirect); empty = everywhere.
+	// BIDIPOQO_* env keys are gone with f8 (ignored if present).
+	AIShimChannels []string // BOWNSER_AI_SHIM_CHANNELS, comma list
 
 	IngestFlushMS       int
 	OutboxPollMS        int
@@ -158,6 +159,17 @@ func LoadEnvFile(path string) map[string]string {
 	return loaded
 }
 
+// splitList parses a comma list env value; empty = nil.
+func splitList(raw string) []string {
+	var out []string
+	for _, c := range strings.Split(raw, ",") {
+		if c = strings.TrimSpace(c); c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // FromEnv mirrors BouncerConfig.from_env. envPath "" means ".env".
 // lookup is injectable for tests; nil means os.LookupEnv.
 func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
@@ -227,9 +239,7 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		BouncerAPIBase: strings.TrimRight(
 			getOr("BOUNCER_API_BASE", "https://hardchats.casuconsulto.click/api/bouncer"), "/"),
 		BouncerAPIToken: getOr("BOUNCER_API_TOKEN", ""),
-		BidipoqoAPIBase: strings.TrimRight(
-			getOr("BIDIPOQO_API_BASE", "https://api.casuconsulto.click/bidipoqo/api/bidipoqo"), "/"),
-		BidipoqoSubmitToken: getOr("BIDIPOQO_SUBMIT_TOKEN", ""),
+		AIShimChannels:  splitList(getOr("BOWNSER_AI_SHIM_CHANNELS", "")),
 
 		IngestFlushMS:       ParseInt(get("INGEST_FLUSH_MS"), 300),
 		OutboxPollMS:        ParseInt(get("OUTBOX_POLL_MS"), 300),

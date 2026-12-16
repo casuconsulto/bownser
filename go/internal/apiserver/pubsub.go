@@ -148,9 +148,7 @@ func (s *Server) publish(env envelope) {
 	}
 	var slow []*wsClientConn
 	for c := range h.conns {
-		// f27 isolation: targeted envelopes reach only the
-		// owning user's connections (machine sees all).
-		if env.target != "" && c.user != env.target && c.user != "machine" {
+		if !s.canReceive(c.user, env) {
 			continue
 		}
 		if env.Conversation != "" && c.filter != nil && !c.filter[env.Conversation] {
@@ -169,14 +167,36 @@ func (s *Server) publish(env envelope) {
 	}
 }
 
+// canReceive (f27 isolation + f31 read mirror): targeted
+// envelopes reach the owning user's connections and machine.
+// read-shaped envelopes (event/users/conversations/status) for
+// another user also reach the primary user (oz's read-only
+// tacitus view; envelope user names the owner so clients
+// filter by view). mark_read/send_state never mirror, and no
+// other cross-user delivery exists (tacitus never sees oz).
+func (s *Server) canReceive(user string, env envelope) bool {
+	if env.target == "" || user == env.target || user == "machine" {
+		return true
+	}
+	if user != s.primaryUser() {
+		return false
+	}
+	switch env.Type {
+	case "event", "users", "conversations", "status":
+		return true
+	}
+	return false
+}
+
 // PublishEvent: conversation event (irc event shape as-is).
 func (s *Server) PublishEvent(conversation string, event any) {
 	raw, err := json.Marshal(event)
 	if err != nil {
 		return
 	}
+	owner := s.ownerOfConversation(conversation)
 	s.publish(envelope{Type: "event", Conversation: conversation, Event: raw,
-		target: s.ownerOfConversation(conversation)})
+		User: owner, target: owner})
 }
 
 // PublishUsers: channel-scoped users snapshot on change.
@@ -185,8 +205,9 @@ func (s *Server) PublishUsers(conversation string, users any) {
 	if err != nil {
 		return
 	}
+	owner := s.ownerOfConversation(conversation)
 	s.publish(envelope{Type: "users", Conversation: conversation, Users: raw,
-		target: s.ownerOfConversation(conversation)})
+		User: owner, target: owner})
 }
 
 // PublishConversations: the conversation list changed. f27:
@@ -198,7 +219,7 @@ func (s *Server) PublishConversations() {
 }
 
 func (s *Server) PublishConversationsFor(user string) {
-	s.publish(envelope{Type: "conversations",
+	s.publish(envelope{Type: "conversations", User: user,
 		Conversations: s.conversationsFor(user), target: user})
 }
 
@@ -220,7 +241,7 @@ func (s *Server) knownUsers() []string {
 func (s *Server) PublishStatus() {
 	for _, user := range s.knownUsers() {
 		st := s.statusFor(user)
-		s.publish(envelope{Type: "status", Status: &st, target: user})
+		s.publish(envelope{Type: "status", Status: &st, User: user, target: user})
 	}
 }
 
@@ -232,7 +253,7 @@ func (s *Server) PublishSendState(clientID, state string) {
 
 func (s *Server) PublishSendStateFor(user, clientID, state string) {
 	s.publish(envelope{Type: "send_state", ClientID: clientID,
-		State: state, target: user})
+		State: state, User: user, target: user})
 }
 
 // MarkRead returns a user's stored marker for a conversation
@@ -341,7 +362,7 @@ func (s *Server) replayLocked(h *hub, c *wsClientConn, last uint64) {
 		if env.Seq <= last {
 			continue
 		}
-		if env.target != "" && c.user != env.target && c.user != "machine" {
+		if !s.canReceive(c.user, env) {
 			continue
 		}
 		data, err := json.Marshal(env)
@@ -461,7 +482,7 @@ func (s *Server) wsReader(c *wsClientConn) {
 			h.markRead[owner][canonical] = msg.EventID
 			s.mu.Unlock()
 			// broadcast to the owner's devices incl sender.
-			s.publish(envelope{Type: "mark_read",
+			s.publish(envelope{Type: "mark_read", User: owner,
 				Conversation: canonical, EventID: msg.EventID,
 				target: owner})
 		case "message", "control":

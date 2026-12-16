@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/aicommand"
 	"github.com/ozmos343/bownser/go/internal/irc"
 	"github.com/ozmos343/bownser/go/internal/outboxstore"
 	"github.com/ozmos343/bownser/go/internal/sendqueue"
@@ -252,15 +251,15 @@ func (d *Daemon) markInFlight(mid string) {
 }
 
 // submitOutbound is the shared outbound path for kv outbox items
-// and f21 pubsub publishes: slash commands (/np, hook, /ai) are
+// and f21 pubsub publishes: slash commands (/np, hook, /ai shim) are
 // consumed here, never sent as chat; anything else returns the
 // send-queue message. caller marks in-flight first.
 func (d *Daemon) submitOutbound(mid, channel, text, kind string, ts *float64, raw map[string]any) *sendqueue.Message {
 	// the ui sends kind "message" for normal chat lines;
 	// anything else (action/join/part/raw) is never a command.
 	if kind == "privmsg" || kind == "message" {
-		// /np + /ai are oz-session features; on a child session
-		// the same text is ordinary chat (f27; /ai shim is f30).
+		// /np + /ai shim are oz-session features; on a child
+		// session the same text is ordinary chat (f27/f30).
 		if _, isNP := parseNPCommand(text); isNP && !d.isChild {
 			go d.handleNPCommand(mid, channel, text)
 			return nil
@@ -288,17 +287,10 @@ func (d *Daemon) submitOutbound(mid, channel, text, kind string, ts *float64, ra
 			}
 			return msg
 		}
-		// /ai is consumed too: relayed to a tacitus worker via
-		// bidipoqo, never sent to irc as chat
-		if _, isAI := aicommand.Parse(text); isAI && !d.isChild {
-			if !d.spawnAI(func(ctx context.Context) {
-				d.handleAICommand(mid, channel, text)
-			}) {
-				// shutting down: leave unacked; f22 journal
-				// replays it next start (kv redelivery too)
-				d.clearInFlight(mid)
-			}
-			return nil
+		// f30 /ai deprecated shim: notice + tacitus mention as
+		// ordinary irc (shim.go). no bidipoqo path in bownser.
+		if prompt, isAI := parseAIShim(text); isAI && d.aiShimApplies(channel) {
+			return d.handleAIShim(mid, channel, prompt)
 		}
 	}
 	return &sendqueue.Message{

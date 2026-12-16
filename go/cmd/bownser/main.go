@@ -6,8 +6,7 @@
 // safety, labeled: an interactive terminal (a dev checkout,
 // never systemd) with a production api base refuses without
 // --allow-prod-api, so a stray manual run against prod config
-// still cannot ingest/ack live or submit real bidipoqo jobs by
-// accident. --dev remains accepted for shadow-run scripts and
+// still cannot ingest/ack live by accident. --dev remains accepted for shadow-run scripts and
 // means the same interactive check applies.
 package main
 

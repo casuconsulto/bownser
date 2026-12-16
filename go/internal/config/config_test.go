@@ -86,7 +86,6 @@ func TestDefaults(t *testing.T) {
 		IRCNick: "bouncer_bot", IRCUser: "bouncer_bot",
 		IRCRealname: "IRC Bouncer Daemon", IRCChannels: []string{"#test"},
 		BouncerAPIBase:  "https://hardchats.casuconsulto.click/api/bouncer",
-		BidipoqoAPIBase: "https://api.casuconsulto.click/bidipoqo/api/bidipoqo",
 		IngestFlushMS:   300, OutboxPollMS: 300, MaxHistoryPerChan: 500,
 		MaxIngestBufferSize: 5000, IRCSendDelayMS: 700,
 		BurstDetectionEnabled: true, BurstWindowSec: 1.5, BurstMaxSize: 100,

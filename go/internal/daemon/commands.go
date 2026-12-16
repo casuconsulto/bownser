@@ -301,7 +301,7 @@ func (d *Daemon) executeControl(mid, channel, action, text, user string) (*sendq
 }
 
 // slashCommands is the known set the daemon intercepts when it
-// arrives as message text. /ai and /np keep their own paths in
+// arrives as message text. /ai (f30 shim) and /np keep their own paths in
 // submitOutbound and are not here. anything else starting with /
 // is chat, verbatim (parity).
 var slashCommands = map[string]bool{

@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/aicommand"
 	"github.com/ozmos343/bownser/go/internal/apiclient"
 	"github.com/ozmos343/bownser/go/internal/apiserver"
 	"github.com/ozmos343/bownser/go/internal/archive"
@@ -44,19 +43,11 @@ type Options struct {
 
 	// Intercept is an extra slash-command hook in the outbox
 	// loop, called for privmsg/message kind items after the
-	// built-in /np check and before the built-in /ai (f8);
+	// built-in /np check and before the /ai shim (f30);
 	// returning true consumes the item: it is marked in-flight
 	// and the hook owns acking it via the supplied ack func
-	// (which also clears in-flight). nil = no extra hook; /ai
-	// is handled by the daemon itself.
+	// (which also clears in-flight). nil = no extra hook.
 	Intercept func(mid, channel, text string, ack func()) bool
-
-	// AI overrides the bidipoqo client for /ai (tests). nil =
-	// real aicommand client from config.
-	AI AIHandler
-	// AIPostGap overrides the echo-to-answer pause (tests).
-	// zero = aiPostGap (2s, python AI_POST_GAP_SEC).
-	AIPostGap time.Duration
 
 	// NowPlayingFetch overrides the /np endpoint fetch (tests).
 	NowPlayingFetch func() (map[string]any, error)
@@ -131,15 +122,6 @@ type Daemon struct {
 	cancel    context.CancelFunc
 	runCtx    context.Context // root ctx while running (f29 child starts)
 	wg        sync.WaitGroup
-
-	// /ai tasks (submit + poll/post, one set per command):
-	// tracked so shutdown cancels them, python's _ai_tasks
-	ai        AIHandler
-	aiCtx     context.Context
-	aiCancel  context.CancelFunc
-	aiMu      sync.Mutex
-	aiStopped bool
-	aiWG      sync.WaitGroup
 }
 
 // primaryUser is the legacy-config user (f27 user one).
@@ -205,12 +187,6 @@ func New(opts Options) *Daemon {
 		Logf:     logf,
 	})
 	d.connectedFn = d.client.IsConnected
-	d.ai = opts.AI
-	if d.ai == nil {
-		d.ai = aicommand.New(cfg.BidipoqoAPIBase,
-			cfg.BidipoqoSubmitToken, logf)
-	}
-	d.aiCtx, d.aiCancel = context.WithCancel(context.Background())
 	d.burst = d.newBurst()
 	d.initSendQueue()
 	d.initArchive()

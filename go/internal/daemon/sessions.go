@@ -150,7 +150,6 @@ func (d *Daemon) newChild(user config.UserConfig, srv config.ServerConfig) *Daem
 		inFlight:  map[string]bool{},
 		apiServer: d.apiServer,
 		ledger:    d.ledger,
-		ai:        d.ai, aiCtx: d.aiCtx, aiCancel: d.aiCancel,
 	}
 	child.client = irc.NewClient(irc.ClientConfig{
 		Server: cfg.IRCServer, Port: cfg.IRCPort, TLS: cfg.IRCTLS,

@@ -497,9 +497,9 @@ func (s *Server) canonicalConversation(id string) string {
 	return id
 }
 
-// authorizeConversation: machine any; a user only their own
-// (f31 later grants oz a read-only tacitus view in the ui; the
-// api isolation here is the f27 contract).
+// authorizeConversation (writes): machine any; a user only
+// their own. oz sending/marking-read as tacitus stays 403
+// (f27 contract, f31 keeps it).
 func (s *Server) authorizeConversation(user, id string) bool {
 	if user == "machine" {
 		return true
@@ -509,6 +509,40 @@ func (s *Server) authorizeConversation(user, id string) bool {
 		return true // malformed id: downstream 400/404, nothing to leak
 	}
 	return owner == user
+}
+
+// authorizeReadConversation (f31): writes' rule plus the
+// primary user (oz) may read any user's conversations — the
+// read-only tacitus view. no other cross-user read exists:
+// tacitus reading oz stays 403.
+func (s *Server) authorizeReadConversation(user, id string) bool {
+	if user == s.primaryUser() {
+		return true
+	}
+	return s.authorizeConversation(user, id)
+}
+
+// viewUser resolves ?user= for read endpoints (f31): absent =
+// acting user; primary/machine may view a known other user;
+// anyone else viewing another user is 403, unknown user 404.
+// ok=false means the error response is already written.
+func (s *Server) viewUser(w http.ResponseWriter, r *http.Request) (string, bool) {
+	acting := s.authedUser(r)
+	target := r.URL.Query().Get("user")
+	if target == "" || target == acting {
+		return acting, true
+	}
+	if acting != "machine" && acting != s.primaryUser() {
+		forbidden(w)
+		return "", false
+	}
+	for _, u := range s.knownUsers() {
+		if u == target {
+			return target, true
+		}
+	}
+	writeJSON(w, 404, map[string]any{"ok": false, "error": "unknown user"})
+	return "", false
 }
 
 func forbidden(w http.ResponseWriter) {
@@ -627,12 +661,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	user := s.authedUser(r)
-	st := s.statusFor(user)
-	convs := len(s.conversationsFor(user))
+	view, ok := s.viewUser(w, r)
+	if !ok {
+		return
+	}
+	st := s.statusFor(view)
+	convs := len(s.conversationsFor(view))
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "nick": st.Nick, "server": st.Server,
 		"connected": st.Connected, "version": st.Version,
-		"user": user, "servers": st.Servers,
+		"user": user, "view_user": view, "servers": st.Servers,
 		"conversations":      convs,
 		"uptime_sec":         int64(s.opts.Now().Sub(s.startedAt).Seconds()),
 		"archive_configured": s.opts.Archive != nil,
@@ -640,8 +678,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request) {
-	convs := s.conversationsFor(s.authedUser(r))
-	writeJSON(w, 200, map[string]any{"ok": true, "conversations": convs})
+	view, ok := s.viewUser(w, r)
+	if !ok {
+		return
+	}
+	convs := s.conversationsFor(view)
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "conversations": convs, "view_user": view})
 }
 
 // handleSend is the f27/f33 api send path: same OnCommand seam

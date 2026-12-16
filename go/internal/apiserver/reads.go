@@ -80,15 +80,19 @@ const (
 )
 
 func (s *Server) handleChannels(w http.ResponseWriter, r *http.Request) {
+	view, ok := s.viewUser(w, r)
+	if !ok {
+		return
+	}
 	chans := []Conversation{}
 	{
-		for _, c := range s.conversationsFor(s.authedUser(r)) {
+		for _, c := range s.conversationsFor(view) {
 			if !c.DM {
 				chans = append(chans, c)
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "channels": chans})
+	writeJSON(w, 200, map[string]any{"ok": true, "channels": chans, "view_user": view})
 }
 
 func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +101,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "conversation required"})
 		return
 	}
-	if !s.authorizeConversation(s.authedUser(r), conv) {
+	if !s.authorizeReadConversation(s.authedUser(r), conv) {
 		forbidden(w)
 		return
 	}
@@ -180,7 +184,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "conversation required"})
 		return
 	}
-	if !s.authorizeConversation(s.authedUser(r), conv) {
+	if !s.authorizeReadConversation(s.authedUser(r), conv) {
 		forbidden(w)
 		return
 	}
@@ -227,7 +231,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			forbidden(w)
 			return
 		}
-	} else if !s.authorizeConversation(s.authedUser(r), conv) {
+	} else if !s.authorizeReadConversation(s.authedUser(r), conv) {
 		forbidden(w)
 		return
 	}
@@ -279,7 +283,7 @@ func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "conversation required"})
 		return
 	}
-	if !s.authorizeConversation(s.authedUser(r), conv) {
+	if !s.authorizeReadConversation(s.authedUser(r), conv) {
 		forbidden(w)
 		return
 	}
