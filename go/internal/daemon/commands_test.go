@@ -328,3 +328,14 @@ func uiConvListed(d *Daemon, channel string) bool {
 	}
 	return false
 }
+
+func TestServiceNoticeNotDMConversation(t *testing.T) {
+	d, _, _ := newTestDaemon(t)
+	d.HandleEvent(&irc.Event{ID: "n1", TS: 100, Type: "notice", Nick: "GLOBAL", Target: "test_bouncer", Text: "server notice"})
+	if uiConvListed(d, "GLOBAL") {
+		t.Fatal("service notice became a ui conversation")
+	}
+	if _, found := d.Recent("irc:"+d.cfg.IRCServer+":GLOBAL", 10); found {
+		t.Fatal("service notice in recent ring")
+	}
+}

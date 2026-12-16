@@ -110,8 +110,11 @@ func conversationForEvent(ev *irc.Event) string {
 	if ev.Channel != "" {
 		return ev.Channel
 	}
+	// notice with no channel is a service notice (GLOBAL,
+	// NICKSERV): kv dropped it, parity keeps dropping it. a
+	// notice echo carries the peer as channel and maps above.
 	switch ev.Type {
-	case "privmsg", "action", "notice":
+	case "privmsg", "action":
 		if nickRe.MatchString(ev.Nick) {
 			return ev.Nick
 		}

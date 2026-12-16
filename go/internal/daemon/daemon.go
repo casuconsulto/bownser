@@ -239,8 +239,9 @@ func (d *Daemon) HandleEvent(ev *irc.Event) error {
 	}
 	if ev.Type == "privmsg" || ev.Type == "action" || ev.Type == "notice" {
 		d.touchActivity()
-		// inbound dm opens a ui conversation (kv ingest parity)
-		if ev.Channel == "" && nickRe.MatchString(ev.Nick) &&
+		// inbound dm opens a ui conversation (kv ingest parity;
+		// service notices excluded — see conversationForEvent)
+		if ev.Type != "notice" && ev.Channel == "" && nickRe.MatchString(ev.Nick) &&
 			!strings.EqualFold(ev.Nick, d.client.Nick()) {
 			d.uiConvAdd(ev.Nick)
 		}
