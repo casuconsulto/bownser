@@ -101,6 +101,7 @@ func TestDefaults(t *testing.T) {
 		CompleteHarnessURL:      "https://cloud.casuconsulto.click/harness", // f34
 		CompleteModel:           "lfm2:latest",                              // f34
 		CompleteTimeoutMS:       800,                                        // f34
+		CompleteReplyTimeoutMS:  6000,                                       // f34 slice 2
 		HolderBuffer:            10000,
 		ArchiveFlushIntervalSec: 3600, LogDir: "logs",
 	}
@@ -221,12 +222,16 @@ func TestCompleteConfig(t *testing.T) {
 	if cfg.CompleteHarnessURL != "https://cloud.casuconsulto.click/harness" {
 		t.Errorf("default harness url = %q", cfg.CompleteHarnessURL)
 	}
+	if cfg.CompleteReplyTimeoutMS != 6000 {
+		t.Errorf("default reply timeout = %d, want 6000 (whole reply, deliberate press)", cfg.CompleteReplyTimeoutMS)
+	}
 	env := map[string]string{
-		"BOWNSER_COMPLETE":             "off",
-		"BOWNSER_COMPLETE_MODEL":       "lfm2:latest",
-		"BOWNSER_COMPLETE_HARNESS_URL": "http://127.0.0.1:8085/",
-		"BOWNSER_COMPLETE_DIR":         "/tmp/corpus",
-		"BOWNSER_COMPLETE_TIMEOUT_MS":  "600",
+		"BOWNSER_COMPLETE":                  "off",
+		"BOWNSER_COMPLETE_MODEL":            "lfm2:latest",
+		"BOWNSER_COMPLETE_HARNESS_URL":      "http://127.0.0.1:8085/",
+		"BOWNSER_COMPLETE_DIR":              "/tmp/corpus",
+		"BOWNSER_COMPLETE_TIMEOUT_MS":       "600",
+		"BOWNSER_COMPLETE_REPLY_TIMEOUT_MS": "4500",
 	}
 	cfg = FromEnv("/nonexistent/.env", func(k string) (string, bool) {
 		v, ok := env[k]
@@ -238,7 +243,8 @@ func TestCompleteConfig(t *testing.T) {
 	if cfg.CompleteHarnessURL != "http://127.0.0.1:8085" {
 		t.Errorf("harness url trailing slash not trimmed: %q", cfg.CompleteHarnessURL)
 	}
-	if cfg.CompleteDir != "/tmp/corpus" || cfg.CompleteTimeoutMS != 600 {
+	if cfg.CompleteDir != "/tmp/corpus" || cfg.CompleteTimeoutMS != 600 ||
+		cfg.CompleteReplyTimeoutMS != 4500 {
 		t.Errorf("complete dir/timeout not read: %+v", cfg)
 	}
 }

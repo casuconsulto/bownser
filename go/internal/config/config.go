@@ -91,6 +91,9 @@ type Config struct {
 	CompleteModel      string // BOWNSER_COMPLETE_MODEL, default lfm2:latest
 	CompleteDir        string // BOWNSER_COMPLETE_DIR
 	CompleteTimeoutMS  int    // BOWNSER_COMPLETE_TIMEOUT_MS, default 800
+	// slice 2 whole-reply mode: deliberate press, not typing, so
+	// the model wait cap is seconds, not the ghost budget.
+	CompleteReplyTimeoutMS int // BOWNSER_COMPLETE_REPLY_TIMEOUT_MS, default 6000
 
 	// f22 persistent outbox journal. empty path = default
 	// <LogDir>/outbox-journal.ndjson; "off" disables (f21
@@ -346,9 +349,10 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		CompleteDisabled: !parseOnOff(get("BOWNSER_COMPLETE")),
 		CompleteHarnessURL: strings.TrimRight(
 			getOr("BOWNSER_COMPLETE_HARNESS_URL", "https://cloud.casuconsulto.click/harness"), "/"),
-		CompleteModel:     getOr("BOWNSER_COMPLETE_MODEL", "lfm2:latest"),
-		CompleteDir:       getOr("BOWNSER_COMPLETE_DIR", ""),
-		CompleteTimeoutMS: ParseInt(get("BOWNSER_COMPLETE_TIMEOUT_MS"), 800),
+		CompleteModel:          getOr("BOWNSER_COMPLETE_MODEL", "lfm2:latest"),
+		CompleteDir:            getOr("BOWNSER_COMPLETE_DIR", ""),
+		CompleteTimeoutMS:      ParseInt(get("BOWNSER_COMPLETE_TIMEOUT_MS"), 800),
+		CompleteReplyTimeoutMS: ParseInt(get("BOWNSER_COMPLETE_REPLY_TIMEOUT_MS"), 6000),
 
 		ArchiveBase: strings.TrimRight(
 			getOr("BOWNSER_ARCHIVE_BASE", "http://127.0.0.1:8014"), "/"),
