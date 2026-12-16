@@ -22,6 +22,7 @@ type fakeAPI struct {
 	statuses   []*irc.Status
 	outbox     []apiclient.OutboxItem
 	outboxOnce bool
+	outboxErr  bool
 	acks       [][]string
 	ackOK      bool
 }
@@ -37,16 +38,19 @@ func (f *fakeAPI) Ingest(events []*irc.Event, users map[string][]channelstate.Us
 	return f.ingestOK
 }
 
-func (f *fakeAPI) GetOutbox() []apiclient.OutboxItem {
+func (f *fakeAPI) GetOutbox() ([]apiclient.OutboxItem, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.outboxErr {
+		return nil, false
+	}
 	items := append([]apiclient.OutboxItem(nil), f.outbox...)
 	if f.outboxOnce {
 		// real api removes acked items; draining after first poll
 		// models that and keeps ack-then-repoll from resending
 		f.outbox = nil
 	}
-	return items
+	return items, true
 }
 
 func (f *fakeAPI) Ack(ids []string) bool {

@@ -209,17 +209,20 @@ func itemFromMap(m map[string]any) OutboxItem {
 }
 
 // GetOutbox polls /outbox. accepts a bare array or an envelope
-// under messages/outbox/items/data. failure reads as empty.
-func (c *Client) GetOutbox() []OutboxItem {
+// under messages/outbox/items/data. ok=false on failure so the
+// poll loop can back off instead of hammering a rate-limited kv
+// at fast cadence (dec 16: intermittent 502s under 300ms polls;
+// the ws path is primary now, kv polling must be a good citizen).
+func (c *Client) GetOutbox() ([]OutboxItem, bool) {
 	res, err := c.request("outbox", "GET", nil)
 	if err != nil {
 		c.logf("Failed to poll /outbox: %v", err)
-		return nil
+		return nil, false
 	}
 	var list []any
 	switch v := res.(type) {
 	case nil:
-		return nil
+		return nil, true
 	case []any:
 		list = v
 	case map[string]any:
@@ -231,11 +234,11 @@ func (c *Client) GetOutbox() []OutboxItem {
 		}
 		if list == nil {
 			c.logf("Unexpected response format from /outbox: %v", res)
-			return nil
+			return nil, false
 		}
 	default:
 		c.logf("Unexpected response format from /outbox: %v", res)
-		return nil
+		return nil, false
 	}
 	items := make([]OutboxItem, 0, len(list))
 	for _, entry := range list {
@@ -243,7 +246,7 @@ func (c *Client) GetOutbox() []OutboxItem {
 			items = append(items, itemFromMap(m))
 		}
 	}
-	return items
+	return items, true
 }
 
 // Ack posts processed ids to /ack. empty is a no-op success.

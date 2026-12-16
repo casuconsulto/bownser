@@ -29,7 +29,7 @@ import (
 // slow ingest post never queues ahead of an outbox poll.
 type API interface {
 	Ingest(events []*irc.Event, users map[string][]channelstate.User, status *irc.Status) bool
-	GetOutbox() []apiclient.OutboxItem
+	GetOutbox() ([]apiclient.OutboxItem, bool)
 	Ack(ids []string) bool
 }
 

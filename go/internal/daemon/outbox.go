@@ -190,7 +190,22 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 		return idleInterval
 	}
 
-	items := d.outbox.GetOutbox()
+	items, ok := d.outbox.GetOutbox()
+	if !ok {
+		// kv refusing (rate limit / outage): back off hard
+		// instead of polling at fast cadence into the limit.
+		// ws is the primary transport since f24; kv sends
+		// (rollback/mcp) tolerate the delay, kv quota does not
+		// tolerate the hammering.
+		waitSec := math.Min(30, math.Max(2.5, idleInterval*2))
+		timer := time.NewTimer(time.Duration(waitSec * float64(time.Second)))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+		return waitSec
+	}
 	if len(items) == 0 {
 		return idleInterval
 	}

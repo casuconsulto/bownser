@@ -178,7 +178,7 @@ func TestGetOutboxArrayAndEnvelope(t *testing.T) {
 		rec := &recorded{}
 		srv := httptest.NewServer(rec.handler(200, body))
 		client := New(srv.URL+"/api/bouncer", "tok", Options{})
-		items := client.GetOutbox()
+		items, _ := client.GetOutbox()
 		srv.Close()
 		if len(items) != 1 {
 			t.Fatalf("body %d: %d items", i, len(items))
@@ -197,7 +197,7 @@ func TestGetOutboxUnexpectedFormat(t *testing.T) {
 		rec := &recorded{}
 		srv := httptest.NewServer(rec.handler(200, body))
 		client := New(srv.URL, "tok", Options{})
-		items := client.GetOutbox()
+		items, _ := client.GetOutbox()
 		srv.Close()
 		if len(items) != 0 {
 			t.Fatalf("body %q -> %v items", body, items)
@@ -251,7 +251,7 @@ func TestGetRetriesOnceOnStaleConnection(t *testing.T) {
 	ft := &flakyTransport{failFor: 1, handler: http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"items":[]}`) })}
 	client := New("https://test.invalid/api/bouncer", "tok", Options{Transport: ft})
-	items := client.GetOutbox()
+	items, _ := client.GetOutbox()
 	if len(items) != 0 {
 		t.Fatalf("items = %v", items)
 	}
@@ -265,7 +265,7 @@ func TestHTTPErrorStatusNoRetry(t *testing.T) {
 	srv := httptest.NewServer(rec.handler(401, `{"error":"no"}`))
 	defer srv.Close()
 	client := New(srv.URL, "tok", Options{})
-	if items := client.GetOutbox(); len(items) != 0 {
+	if items, _ := client.GetOutbox(); len(items) != 0 {
 		t.Fatalf("items = %v", items)
 	}
 	if rec.calls != 1 {

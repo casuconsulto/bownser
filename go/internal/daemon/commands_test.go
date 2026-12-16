@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -337,5 +338,21 @@ func TestServiceNoticeNotDMConversation(t *testing.T) {
 	}
 	if _, found := d.Recent("irc:"+d.cfg.IRCServer+":GLOBAL", 10); found {
 		t.Fatal("service notice in recent ring")
+	}
+}
+
+func TestOutboxErrorBackoff(t *testing.T) {
+	d, _, outboxAPI := newTestDaemon(t)
+	outboxAPI.outboxErr = true
+	d.connectedFn = func() bool { return true }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // sleep must abort on ctx, value still reported
+	got := d.outboxCycle(ctx, 0.3, 0.3)
+	if got < 2.5 {
+		t.Fatalf("error backoff = %v, want >= 2.5", got)
+	}
+	got = d.outboxCycle(ctx, 0.3, got)
+	if got < 5 {
+		t.Fatalf("second error backoff = %v, want >= 5 (doubling)", got)
 	}
 }
