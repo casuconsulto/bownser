@@ -6,8 +6,9 @@ import (
 	"github.com/ozmos343/bownser/go/internal/irc"
 )
 
-// Start is BouncerDaemon.start: send queue, drive archiver, then
-// supervisor / ingest flush / outbox poll / heartbeat loops.
+// Start launches every enabled session's supervisor plus
+// coordinator loops: ingest flush, kv outbox poll (kv_bridge
+// sessions), heartbeat, journal retry, api listener.
 func (d *Daemon) Start() {
 	d.runningMu.Lock()
 	if d.running {
@@ -21,36 +22,33 @@ func (d *Daemon) Start() {
 	d.runningMu.Unlock()
 
 	d.logf("Starting IRC Bouncer Daemon...")
-	d.sendQueue.Start()
 	if d.drive != nil {
 		d.drive.Start()
 	}
 	d.startAPI(ctx)
-	// f22: replay journaled outbound items; wire failures stay
+	// replay journaled outbound items; wire failures stay
 	// pending and retryLoop redispatches once irc is connected
 	d.replayPending()
-	loops := 5 // supervisor, flush, outbox, heartbeat, retry
-	if d.cfg.KVOutboxDisabled {
-		loops--
-	}
-	d.wg.Add(loops)
-	go func() { defer d.wg.Done(); d.supervisorLoop(ctx) }()
-	for _, child := range d.children {
-		if !child.enabled() {
-			d.logf("user %s@%s disabled by config; supervisor not started",
-				child.userName(), child.serverLabel())
+	for _, sess := range d.sessions() {
+		if !sess.enabled() {
+			d.logf("account %s@%s disabled by config; supervisor not started",
+				sess.userName(), sess.serverLabel())
 			continue
 		}
-		child.startChildLocked(ctx)
+		sess.startSessionLocked(ctx)
 	}
+	loops := 3 // flush, heartbeat, retry
+	kvOutbox := !d.cfg.KVOutboxDisabled && d.anyKVBridge()
+	if kvOutbox {
+		loops++
+	}
+	d.wg.Add(loops)
 	go func() { defer d.wg.Done(); d.flushLoop(ctx) }()
 	if d.cfg.KVOutboxDisabled {
-		// vercel-exit dec 16 2026: no kv outbox polling.
-		// rollback = unset BOWNSER_KV_OUTBOX + restart.
 		d.logf("kv outbox polling disabled (BOWNSER_KV_OUTBOX=off); " +
 			"kv-transport sends queue in kv until re-enabled")
-	} else {
-		go func() { defer d.wg.Done(); d.outboxLoop(ctx) }()
+	} else if kvOutbox {
+		go func() { defer d.wg.Done(); d.kvOutboxLoop(ctx) }()
 	}
 	if d.cfg.KVIngestDisabled {
 		d.logf("kv ingest disabled (BOWNSER_KV_INGEST=off); " +
@@ -61,17 +59,36 @@ func (d *Daemon) Start() {
 	d.logf("All daemon tasks started. Running.")
 }
 
+func (d *Daemon) anyKVBridge() bool {
+	for _, sess := range d.sessions() {
+		if sess.kvBridge() {
+			return true
+		}
+	}
+	return false
+}
+
+// kvOutboxLoop polls the kv outbox on each kv_bridge session
+// (normally exactly one).
+func (d *Daemon) kvOutboxLoop(ctx context.Context) {
+	for _, sess := range d.sessions() {
+		if sess.kvBridge() {
+			sess.outboxLoop(ctx)
+			return
+		}
+	}
+}
+
 func (d *Daemon) Running() bool {
 	d.runningMu.Lock()
 	defer d.runningMu.Unlock()
 	return d.running
 }
 
-// Stop is BouncerDaemon.stop, order included: cancel loops, stop
-// send queue (no drain — unsent stays unacked in the outbox and
-// redelivers next start), flush burst buffers, final ingest flush,
-// stop drive archiver, polite QUIT. the ptest intake said "send
-// queue drained"; python live behavior cancels it, and live wins.
+// Stop: cancel loops, stop every session (polite QUIT, send
+// queue stopped without drain — unsent stays journaled and
+// redelivers next start), flush burst buffers, final ingest
+// flush, stop drive archiver, close journal.
 func (d *Daemon) Stop() {
 	d.runningMu.Lock()
 	if !d.running {
@@ -87,24 +104,18 @@ func (d *Daemon) Stop() {
 		cancel()
 	}
 	d.wg.Wait()
-	d.sendQueue.Stop()
-	for _, child := range d.children {
-		child.stopChildLocked()
-		child.burst.FlushAll()
+	for _, sess := range d.sessions() {
+		sess.stopSessionLocked()
+		sess.burst.FlushAll()
 	}
-	d.burst.FlushAll()
-
 	d.logf("Performing final flush of inbound events...")
 	d.FlushIngest()
-
 	if d.drive != nil {
 		d.drive.Stop()
 	}
 	if d.outboxStore != nil {
-		// unsent items stay journaled; replay next start
 		d.outboxStore.Close()
 	}
-	d.client.Disconnect()
 	d.logf("IRC Bouncer Daemon stopped cleanly.")
 }
 
@@ -126,8 +137,9 @@ func (d *Daemon) supervisorLoop(ctx context.Context) {
 	supervisor := &irc.Supervisor{
 		OnAttemptStart: d.onAttemptStart,
 		Logf:           d.logf,
-		// f28: strict-identity fatal (433/sasl) stops retrying
-		// until oz re-enables the user; primary never sets it.
+		// strict-identity fatal (433/sasl) stops retrying
+		// until the account is re-enabled; strict_nick=false
+		// accounts never set it.
 		Fatal: d.client.Fatal,
 	}
 	supervisor.Run(ctx, func(ctx context.Context) error {

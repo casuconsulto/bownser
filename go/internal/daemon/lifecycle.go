@@ -1,11 +1,10 @@
 package daemon
 
-// f28/f29 child lifecycle + kill switch. a child session's
-// supervisor + send queue start/stop independently of the root:
-// disable (oz's kill switch) cancels the child context and drops
-// the irc connection, config retained in the users file; enable
-// starts a fresh supervisor that rejoins the persisted channel
-// set. oz's session is never touched by a child flip.
+// session lifecycle + kill switch. every session's supervisor
+// + send queue start/stop independently: disable cancels the
+// session context and drops the irc connection, config
+// retained in the users file; enable starts a fresh supervisor
+// that rejoins the persisted channel set.
 
 import (
 	"context"
@@ -17,16 +16,17 @@ import (
 
 func (d *Daemon) enabled() bool { return d.enabledFlag.Load() }
 
-// startChildLocked starts this child's send queue + supervisor
-// under a context derived from the root's. idempotent.
-func (d *Daemon) startChildLocked(parent context.Context) {
+// startSessionLocked starts this session's send queue +
+// supervisor under a context derived from the coordinator's.
+// idempotent.
+func (d *Daemon) startSessionLocked(parent context.Context) {
 	d.lifeMu.Lock()
 	defer d.lifeMu.Unlock()
-	if d.childCancel != nil {
+	if d.sessCancel != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
-	d.childCancel = cancel
+	d.sessCancel = cancel
 	d.client.ClearFatal()
 	d.client.SetChannels(d.cfg.IRCChannels)
 	d.sendQueue.Start()
@@ -40,13 +40,13 @@ func (d *Daemon) startChildLocked(parent context.Context) {
 		d.userName(), d.serverLabel(), d.cfg.IRCNick, d.cfg.IRCChannels)
 }
 
-// stopChildLocked cancels the supervisor and drops the
+// stopSessionLocked cancels the supervisor and drops the
 // connection. idempotent; unsent queue items stay journaled and
 // redeliver on re-enable (f22 semantics).
-func (d *Daemon) stopChildLocked() {
+func (d *Daemon) stopSessionLocked() {
 	d.lifeMu.Lock()
-	cancel := d.childCancel
-	d.childCancel = nil
+	cancel := d.sessCancel
+	d.sessCancel = nil
 	d.lifeMu.Unlock()
 	if cancel == nil {
 		return // never started (disabled at boot / already stopped)
@@ -58,25 +58,24 @@ func (d *Daemon) stopChildLocked() {
 		d.userName(), d.serverLabel())
 }
 
-// SetUserEnabled is the f29 kill switch. actor must be the
-// primary user (oz) or machine — a user never flips themselves
-// or anyone else. the primary user cannot be disabled (legacy
-// env config; oz killing his own session is a service stop, not
-// a user flip). persistence first: the users file flip must land
-// before runtime state changes, so a restart never resurrects a
-// user oz killed.
+// SetUserEnabled is the kill switch. actor must hold the
+// admin role or be machine; an actor cannot flip itself
+// (admin self-disable would strand the switch). persistence
+// first: the users file flip lands before runtime state
+// changes, so a restart never resurrects a killed account.
+// an account absent from the users file (legacy-synthesized)
+// flips runtime-only, logged.
 func (d *Daemon) SetUserEnabled(actor, user string, enabled bool) error {
 	root := d.rootDaemon()
-	if actor != "machine" && actor != root.primaryUser() {
-		return fmt.Errorf("forbidden: only %s or machine holds the kill switch",
-			root.primaryUser())
+	if actor != "machine" && !root.isAdminUser(actor) {
+		return fmt.Errorf("forbidden: only an admin account or machine holds the kill switch")
 	}
-	if user == root.primaryUser() {
-		return fmt.Errorf("primary user %s cannot be disabled via user-state", user)
+	if actor == user {
+		return fmt.Errorf("forbidden: %s cannot flip itself via user-state", user)
 	}
 	var sessions []*Daemon
 	for _, sess := range root.sessions() {
-		if sess.isChild && sess.userName() == user {
+		if sess.userName() == user {
 			sessions = append(sessions, sess)
 		}
 	}
@@ -101,12 +100,12 @@ func (d *Daemon) SetUserEnabled(actor, user string, enabled bool) error {
 				return nil
 			})
 		if err != nil {
-			return err
+			// synthesized legacy account: runtime-only flip
+			root.logf("user-state: %v; %s flip is runtime-only", err, user)
 		}
 	} else {
 		root.logf("user-state: no users file configured; %s flip is runtime-only", user)
 	}
-	// keep the in-memory config copy honest
 	for i := range root.cfg.Users {
 		if root.cfg.Users[i].Name == user {
 			flag := enabled
@@ -118,26 +117,27 @@ func (d *Daemon) SetUserEnabled(actor, user string, enabled bool) error {
 	root.runningMu.Unlock()
 	for _, sess := range sessions {
 		sess.enabledFlag.Store(enabled)
+		flag := enabled
+		sess.account.EnabledFlag = &flag
 		if enabled && running && parent != nil {
-			sess.startChildLocked(parent)
+			sess.startSessionLocked(parent)
 		}
 		if !enabled {
-			sess.stopChildLocked()
+			sess.stopSessionLocked()
 		}
 	}
 	root.logf("user-state: %s set %s enabled=%v", actor, user, enabled)
 	return nil
 }
 
-// persistChannels records a child session's channel set in the
-// users file (f29 join/part durability): reconnects and
-// kill-switch re-enables rejoin exactly this set. failure logs
-// loudly and the wire line still goes — drift is named, never
-// silent, and never wedges the join itself.
+// persistChannels records this session's channel set in the
+// users file (join/part durability, every account):
+// reconnects, daemon restarts, and kill-switch re-enables
+// rejoin exactly this set. failure logs loudly and the wire
+// line still goes — drift is named, never silent, and never
+// wedges the join itself. a synthesized legacy account has
+// no file entry yet: runtime set applies, file write logs.
 func (d *Daemon) persistChannels() {
-	if !d.isChild {
-		return
-	}
 	root := d.rootDaemon()
 	d.client.SetChannels(d.cfg.IRCChannels)
 	if root.cfg.UsersFile == "" {
@@ -169,8 +169,8 @@ func (d *Daemon) persistChannels() {
 }
 
 // noteChannelJoinPart updates the runtime channel set on a
-// join/part control and persists it for child sessions. the
-// primary session's set stays env-configured (legacy shape).
+// join/part control and persists it. uniform for every
+// account.
 func (d *Daemon) noteChannelJoinPart(action, channel string) {
 	if action != "join" && action != "part" {
 		return

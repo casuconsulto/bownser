@@ -53,7 +53,7 @@ type Status struct {
 	Connected bool   `json:"connected"`
 	Version   string `json:"version,omitempty"`
 	// f27: acting user + per-(user,server) connection states.
-	// top-level nick/server/connected stay the primary user's
+	// top-level nick/server/connected stay the acting account's first session
 	// (hardchats ui + pre-f27 clients read those).
 	User    string         `json:"user,omitempty"`
 	Servers []ServerStatus `json:"servers,omitempty"`
@@ -91,7 +91,7 @@ type State interface {
 
 // UserState is the f27 optional extension: per-user status +
 // conversation lists. without it, legacy State data is treated
-// as the primary user's (other users see empty).
+// as the default account's (other users see empty).
 type UserState interface {
 	StatusFor(user string) Status
 	ConversationsFor(user string) []Conversation
@@ -113,8 +113,8 @@ type Options struct {
 	// clients (BOWNSER_API_TOKEN).
 	MachineToken string
 	// MCPToken is the dedicated casu-mcp bouncer bearer
-	// (BOWNSER_MCP_TOKEN): acts as the primary user (oz), so
-	// bouncer_* tools read/send as oz, but revoking it touches
+	// (BOWNSER_MCP_TOKEN): acts as MCPUser, so
+	// bouncer_* tools read/send as that account, but revoking it touches
 	// neither the passcode session nor machine/per-user tokens.
 	MCPToken string
 	State    State
@@ -139,12 +139,14 @@ type Options struct {
 	// canonical (final-shape) conversation id it journaled.
 	InitialMarkRead map[string]map[string]string
 	OnMarkRead      func(user, conversation, eventID string) (string, error)
-	// f27 auth scoping: per-user static bearer tokens (from the
-	// users file), primary user/server for legacy-id aliasing,
-	// and the known user list for publish fan-out.
+	// auth scoping: per-account static bearer tokens (users
+	// file), admin role list, default account for legacy-id
+	// aliasing, mcp-token account, known account list.
 	UserTokens    map[string]string
-	PrimaryUser   string
-	PrimaryServer string
+	AdminUsers    []string
+	DefaultUser   string
+	DefaultServer string
+	MCPUser       string
 	KnownUsers    []string
 	// f33 sent-ledger query backend; nil = 503.
 	Ledger SentLedger
@@ -157,9 +159,9 @@ type Options struct {
 	PublishLimitPerMinute int
 	// f23 history/search backend; nil = 503 archive unavailable.
 	Archive Archive
-	// f29 kill switch: OnUserState flips a child user
-	// enabled/disabled (oz/machine only, enforced here and in
-	// the daemon). nil = 503.
+	// kill switch: OnUserState flips an account
+	// enabled/disabled (admin/machine only, enforced here and
+	// in the daemon). nil = 503.
 	OnUserState func(actor, user string, enabled bool) error
 	// f29 per-user flood caps (api + ws publishes); zero =
 	// defaults (send 60/min, control 20/min).
@@ -447,10 +449,10 @@ func (s *Server) authedUser(r *http.Request) string {
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MachineToken)) == 1 {
 			return "machine"
 		}
-		// dedicated casu-mcp bouncer token acts as primary (oz)
+		// dedicated casu-mcp bouncer token acts as MCPUser
 		if s.opts.MCPToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MCPToken)) == 1 {
-			return s.primaryUser()
+			return s.mcpUser()
 		}
 		return ""
 	}
@@ -468,17 +470,35 @@ func (s *Server) authedUser(r *http.Request) string {
 	return ""
 }
 
-// primaryUser: legacy-config user (f27 user one).
-func (s *Server) primaryUser() string {
-	if s.opts.PrimaryUser != "" {
-		return s.opts.PrimaryUser
+// defaultUser: account legacy ids and defaults resolve to.
+func (s *Server) defaultUser() string {
+	if s.opts.DefaultUser != "" {
+		return s.opts.DefaultUser
+	}
+	return s.sessionUser()
+}
+
+// isAdmin: admin is an api authorization role on an account.
+func (s *Server) isAdmin(user string) bool {
+	for _, u := range s.opts.AdminUsers {
+		if u == user {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpUser: account the dedicated mcp token acts as.
+func (s *Server) mcpUser() string {
+	if s.opts.MCPUser != "" {
+		return s.opts.MCPUser
 	}
 	return s.sessionUser()
 }
 
 // ownerOfConversation resolves a conversation id's user.
 // final shape irc:<user>:<server>:<channel>; pre-f27 alias
-// irc:<server>:<channel> is the primary user's. a known user
+// irc:<server>:<channel> is the default account's. a known user
 // name in segment two decides; otherwise a dotted segment is a
 // server hostname (legacy), a bare segment is a user.
 func (s *Server) ownerOfConversation(id string) string {
@@ -494,16 +514,16 @@ func (s *Server) ownerOfConversation(id string) string {
 	if len(parts) == 4 && !strings.Contains(parts[1], ".") {
 		return parts[1]
 	}
-	return s.primaryUser()
+	return s.defaultUser()
 }
 
 // canonicalConversation rewrites a legacy alias id to final
-// shape for the primary user; final ids pass through.
+// shape for the default account; final ids pass through.
 func (s *Server) canonicalConversation(id string) string {
 	parts := strings.SplitN(id, ":", 4)
 	if len(parts) == 3 && parts[0] == "irc" &&
-		s.ownerOfConversation(id) == s.primaryUser() {
-		return "irc:" + s.primaryUser() + ":" + parts[1] + ":" + parts[2]
+		s.ownerOfConversation(id) == s.defaultUser() {
+		return "irc:" + s.defaultUser() + ":" + parts[1] + ":" + parts[2]
 	}
 	return id
 }
@@ -522,19 +542,18 @@ func (s *Server) authorizeConversation(user, id string) bool {
 	return owner == user
 }
 
-// authorizeReadConversation (f31): writes' rule plus the
-// primary user (oz) may read any user's conversations — the
-// read-only tacitus view. no other cross-user read exists:
-// tacitus reading oz stays 403.
+// authorizeReadConversation: writes' rule plus admin accounts
+// may read any account's conversations, read-only. no other
+// cross-account read exists.
 func (s *Server) authorizeReadConversation(user, id string) bool {
-	if user == s.primaryUser() {
+	if s.isAdmin(user) {
 		return true
 	}
 	return s.authorizeConversation(user, id)
 }
 
-// viewUser resolves ?user= for read endpoints (f31): absent =
-// acting user; primary/machine may view a known other user;
+// viewUser resolves ?user= for read endpoints: absent =
+// acting user; admin/machine may view a known other user;
 // anyone else viewing another user is 403, unknown user 404.
 // ok=false means the error response is already written.
 func (s *Server) viewUser(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -543,7 +562,7 @@ func (s *Server) viewUser(w http.ResponseWriter, r *http.Request) (string, bool)
 	if target == "" || target == acting {
 		return acting, true
 	}
-	if acting != "machine" && acting != s.primaryUser() {
+	if acting != "machine" && !s.isAdmin(acting) {
 		forbidden(w)
 		return "", false
 	}
@@ -561,7 +580,7 @@ func forbidden(w http.ResponseWriter) {
 }
 
 // statusFor/conversationsFor: UserState when the daemon offers
-// it; legacy State belongs to the primary user.
+// it; legacy State belongs to the default account.
 func (s *Server) statusFor(user string) Status {
 	if s.opts.State == nil {
 		return Status{}
@@ -569,7 +588,7 @@ func (s *Server) statusFor(user string) Status {
 	if us, ok := s.opts.State.(UserState); ok {
 		return us.StatusFor(user)
 	}
-	if user != s.primaryUser() && user != "machine" {
+	if user != s.defaultUser() && user != "machine" && !s.isAdmin(user) {
 		return Status{User: user}
 	}
 	st := s.opts.State.Status()
@@ -588,7 +607,7 @@ func (s *Server) conversationsFor(user string) []Conversation {
 		}
 		return convs
 	}
-	if user != s.primaryUser() && user != "machine" {
+	if user != s.defaultUser() && user != "machine" && !s.isAdmin(user) {
 		return []Conversation{}
 	}
 	convs := s.opts.State.Conversations()
@@ -744,9 +763,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSentLedger is the f33 query endpoint: exact text +
-// channel + optional time window -> match + record. oz (the
-// primary user) queries any user read-only (f31 shape); other
-// users only their own; machine any.
+// channel + optional time window -> match + record. admin
+// queries any user read-only; other users only their own;
+// machine any.
 func (s *Server) handleSentLedger(w http.ResponseWriter, r *http.Request) {
 	user := s.authedUser(r)
 	q := r.URL.Query()
@@ -754,7 +773,7 @@ func (s *Server) handleSentLedger(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = user
 	}
-	if user != "machine" && user != s.primaryUser() && target != user {
+	if user != "machine" && !s.isAdmin(user) && target != user {
 		forbidden(w)
 		return
 	}

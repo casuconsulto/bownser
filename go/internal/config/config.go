@@ -89,14 +89,30 @@ type Config struct {
 	OutboxJournalPath string // BOWNSER_OUTBOX_PATH
 	OutboxMaxPending  int    // BOWNSER_OUTBOX_MAX, default 5000
 
-	// f27 multi-user: primary user (legacy env config = this
-	// user, migrated not duplicated) + additional users from a
-	// 0600 json file (BOWNSER_USERS_FILE). load failure is
-	// recorded, not fatal: oz's legacy connection is the job.
-	PrimaryUser  string // BOWNSER_PRIMARY_USER, default oz
+	// accounts: every account is an entry in the 0600 users
+	// file (BOWNSER_USERS_FILE). legacy flat irc env keys
+	// synthesize the PrimaryUser account only while it is
+	// absent from the file (migration; see accounts.go). load
+	// failure is recorded, not fatal.
+	PrimaryUser  string // BOWNSER_PRIMARY_USER, default oz (legacy synthesis + legacy ids)
+	DefaultUser  string // BOWNSER_DEFAULT_USER (legacy ids; default PrimaryUser)
+	PasscodeUser string // BOWNSER_PASSCODE_USER (default first admin)
+	MCPUser      string // BOWNSER_MCP_USER (default passcode user)
 	UsersFile    string // BOWNSER_USERS_FILE
 	Users        []UserConfig
 	UsersLoadErr string
+	// LegacyIRC records that flat IRC_* keys were present in
+	// env/.env, so synthesis does not fire on defaults alone.
+	LegacyIRC bool
+	// holder/brain split: empty socket = embedded holder
+	// (single process). buffer = inbound lines retained while
+	// no brain is attached.
+	HolderSocket string // BOWNSER_HOLDER_SOCKET
+	HolderBuffer int    // BOWNSER_HOLDER_BUFFER, default 10000
+	// envLookup resolves *_env secret references; set by
+	// FromEnv to the same env-over-.env lookup.
+	envLookup func(string) (string, bool)
+	fromEnv   bool
 	// f33 sent-ledger: dir default <LogDir>/sent-ledger,
 	// "off" disables (logged loudly; sends still work).
 	LedgerDir      string // BOWNSER_LEDGER_DIR
@@ -258,7 +274,22 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 	nick := getOr("IRC_NICK", "bouncer_bot")
 	user := getOr("IRC_USER", nick)
 
+	legacyIRC := false
+	for _, k := range []string{"IRC_SERVER", "IRC_NICK", "IRC_CHANNELS", "IRC_SASL_USER"} {
+		if get(k) != nil {
+			legacyIRC = true
+		}
+	}
 	return Config{
+		LegacyIRC: legacyIRC,
+		fromEnv:   true,
+		envLookup: func(k string) (string, bool) {
+			v := get(k)
+			if v == nil {
+				return "", false
+			}
+			return *v, true
+		},
 		IRCServer:   getOr("IRC_SERVER", "irc.libera.chat"),
 		IRCPort:     port,
 		IRCTLS:      tls,
@@ -305,6 +336,11 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		OutboxMaxPending:  ParseInt(get("BOWNSER_OUTBOX_MAX"), 5000),
 
 		PrimaryUser:    getOr("BOWNSER_PRIMARY_USER", "oz"),
+		DefaultUser:    getOr("BOWNSER_DEFAULT_USER", ""),
+		PasscodeUser:   getOr("BOWNSER_PASSCODE_USER", ""),
+		MCPUser:        getOr("BOWNSER_MCP_USER", ""),
+		HolderSocket:   getOr("BOWNSER_HOLDER_SOCKET", ""),
+		HolderBuffer:   ParseInt(get("BOWNSER_HOLDER_BUFFER"), 10000),
 		UsersFile:      usersFile,
 		Users:          users,
 		UsersLoadErr:   usersLoadErr,

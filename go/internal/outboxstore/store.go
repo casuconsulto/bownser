@@ -53,7 +53,7 @@ type Item struct {
 	ID     string `json:"id"`
 	Source string `json:"source"` // ws | kv | api
 	// f27 routing: which (user, server) connection sends this.
-	// empty in pre-f27 journal records = primary user/server,
+	// empty in pre-f27 journal records = default account/server,
 	// filled by normalizeItem on read.
 	User     string         `json:"user,omitempty"`
 	Server   string         `json:"server,omitempty"`
@@ -77,9 +77,9 @@ type Options struct {
 	Tombstones int
 	// f27: legacy records (no user; mark_read conversation in
 	// pre-f27 irc:<server>:<channel> shape) belong to the
-	// primary user. PrimaryUser zero = "oz".
-	PrimaryUser   string
-	PrimaryServer string
+	// default account. DefaultUser zero = "oz".
+	DefaultUser   string
+	DefaultServer string
 	Logf          func(format string, args ...any)
 }
 
@@ -135,8 +135,8 @@ func Open(path string, opts Options) (*Store, error) {
 	if opts.Tombstones <= 0 {
 		opts.Tombstones = 1000
 	}
-	if opts.PrimaryUser == "" {
-		opts.PrimaryUser = "oz"
+	if opts.DefaultUser == "" {
+		opts.DefaultUser = "oz"
 	}
 	logf := opts.Logf
 	if logf == nil {
@@ -269,18 +269,18 @@ func (s *Store) apply(rec record) {
 
 // normalizeMarker maps a stored marker to (user, final-shape
 // conversation). pre-f27 records carry no user and the old
-// irc:<server>:<channel> id: they are the primary user's, and
-// the id rewrites to irc:<primary>:<server>:<channel> when the
-// server segment matches the primary server (alias migration,
+// irc:<server>:<channel> id: they are the default account's, and
+// the id rewrites to irc:<default>:<server>:<channel> when the
+// server segment matches the default server (alias migration,
 // no marker loss). other shapes pass through untouched.
 func (s *Store) normalizeMarker(user, conv string) (string, string) {
 	if user == "" {
-		user = s.opts.PrimaryUser
+		user = s.opts.DefaultUser
 	}
-	if user == s.opts.PrimaryUser && s.opts.PrimaryServer != "" {
-		prefix := "irc:" + s.opts.PrimaryServer + ":"
+	if user == s.opts.DefaultUser && s.opts.DefaultServer != "" {
+		prefix := "irc:" + s.opts.DefaultServer + ":"
 		if strings.HasPrefix(conv, prefix) {
-			conv = "irc:" + user + ":" + s.opts.PrimaryServer + ":" +
+			conv = "irc:" + user + ":" + s.opts.DefaultServer + ":" +
 				strings.TrimPrefix(conv, prefix)
 		}
 	}
@@ -290,10 +290,10 @@ func (s *Store) normalizeMarker(user, conv string) (string, string) {
 // normalizeItem fills f27 routing defaults on a legacy item.
 func (s *Store) normalizeItem(it Item) Item {
 	if it.User == "" {
-		it.User = s.opts.PrimaryUser
+		it.User = s.opts.DefaultUser
 	}
 	if it.Server == "" {
-		it.Server = s.opts.PrimaryServer
+		it.Server = s.opts.DefaultServer
 	}
 	return it
 }
@@ -424,12 +424,12 @@ func (s *Store) PendingCount() int {
 	return len(s.pending)
 }
 
-// MarkReads returns one user's markers ("" = primary).
+// MarkReads returns one user's markers ("" = default).
 func (s *Store) MarkReads(user string) map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if user == "" {
-		user = s.opts.PrimaryUser
+		user = s.opts.DefaultUser
 	}
 	out := make(map[string]string, len(s.markRead[user]))
 	for k, v := range s.markRead[user] {

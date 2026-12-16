@@ -64,9 +64,9 @@ func (d *Daemon) publishUsers(channel string) {
 }
 
 // parseConversation validates an id against this session:
-// final shape irc:<user>:<server>:<channel>, plus the pre-f27
-// alias irc:<server>:<channel> on the primary session only
-// (hardchats ui / journal / markers migrate without loss).
+// final shape irc:<user>:<server>:<channel>, plus the legacy
+// alias irc:<server>:<channel> on the default account's
+// session (ui / journal / markers migrate without loss).
 func (d *Daemon) parseConversation(id string) (string, error) {
 	prefix := "irc:" + d.userName() + ":" + d.serverLabel() + ":"
 	if strings.HasPrefix(id, prefix) {
@@ -76,8 +76,8 @@ func (d *Daemon) parseConversation(id string) (string, error) {
 		}
 		return channel, nil
 	}
-	if !d.isChild {
-		legacy := "irc:" + d.cfg.IRCServer + ":"
+	if d.userName() == d.defaultUser() {
+		legacy := "irc:" + d.serverLabel() + ":"
 		if strings.HasPrefix(id, legacy) {
 			channel := strings.TrimPrefix(id, legacy)
 			if channel == "" || strings.ContainsAny(channel, " \r\n\x00") {
@@ -97,9 +97,9 @@ func (d *Daemon) handlePubsubCommand(cmd apiserver.Command) error {
 	}
 	user := cmd.User
 	if user == "" {
-		user = root.primaryUser()
+		user = root.defaultUser()
 	}
-	// f27 isolation: a session token acts only as its own user
+	// isolation: a session token acts only as its own user
 	// (machine excepted, operator tooling).
 	if user != "machine" && user != sess.userName() {
 		return errForbiddenConversation

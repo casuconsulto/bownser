@@ -52,7 +52,7 @@ type Supervisor struct {
 	// stop retrying, log the reason. re-enabling the user
 	// starts a fresh supervisor.
 	Fatal func() string
-	Rand           func() float64
+	Rand  func() float64
 	// Sleep waits d or until ctx ends; returns false if ctx ended.
 	// nil = real timer. injectable for tests.
 	Sleep func(ctx context.Context, d time.Duration) bool

@@ -30,8 +30,8 @@ func (s staticState) Conversations() []apiserver.Conversation {
 	var out []apiserver.Conversation
 	for _, ch := range s.cfg.IRCChannels {
 		out = append(out, apiserver.Conversation{
-			ID:       "irc:" + s.primaryUser() + ":" + s.cfg.IRCServer + ":" + ch,
-			Protocol: "irc", User: s.primaryUser(),
+			ID:       "irc:" + s.defaultUser() + ":" + s.cfg.IRCServer + ":" + ch,
+			Protocol: "irc", User: s.defaultUser(),
 			Server: s.cfg.IRCServer, Channel: ch,
 		})
 	}
@@ -57,16 +57,13 @@ func (s staticState) Users(conversation string) ([]apiserver.User, bool) {
 	return nil, false
 }
 
-func (s staticState) primaryUser() string {
-	if s.cfg.PrimaryUser != "" {
-		return s.cfg.PrimaryUser
-	}
-	return "oz"
+func (s staticState) defaultUser() string {
+	return s.cfg.DefaultAccountName()
 }
 
 func (s staticState) resolve(conversation string) (string, error) {
-	// f27 final shape + pre-f27 alias
-	prefix := "irc:" + s.primaryUser() + ":" + s.cfg.IRCServer + ":"
+	// final shape + legacy alias
+	prefix := "irc:" + s.defaultUser() + ":" + s.cfg.IRCServer + ":"
 	if !strings.HasPrefix(conversation, prefix) {
 		prefix = "irc:" + s.cfg.IRCServer + ":"
 	}
@@ -101,8 +98,11 @@ func runAPI(args []string) error {
 		MachineToken:  cfg.APIMachineToken,
 		TrustProxy:    cfg.APITrustProxy,
 		State:         staticState{cfg},
-		PrimaryUser:   cfg.PrimaryUser,
-		PrimaryServer: cfg.IRCServer,
+		DefaultUser:   cfg.DefaultAccountName(),
+		DefaultServer: cfg.IRCServer,
+		AdminUsers:    []string{cfg.DefaultAccountName()},
+		MCPUser:       cfg.MCPAccountName(),
+		SessionUser:   cfg.PasscodeAccountName(),
 		Archive:       apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, staticState{cfg}.resolve),
 	})
 	if !srv.Configured() {

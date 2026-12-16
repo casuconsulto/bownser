@@ -1,12 +1,12 @@
 package config
 
-// f27 user model config: additional users (oz is user one, from
-// the legacy env keys, migrated not duplicated) live in a json
+// account config: every account is a normal entry in a json
 // users file on the box, 0600, outside git — it carries irc
-// credentials + per-user api tokens. a group/other-readable file
-// is refused loudly and the legacy oz config still runs: fail
-// closed for the credentialed users, never silently serve from
-// a world-readable credential file.
+// credentials + per-account api tokens, or env references to
+// them. a group/other-readable file is refused loudly: fail
+// closed, never silently serve from a world-readable
+// credential file. legacy flat env irc keys synthesize one
+// account during migration (see Config.Accounts).
 //
 // shape:
 //   {"users":[{"name":"tacitus","enabled":false,
@@ -34,17 +34,34 @@ import (
 var userNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 type ServerConfig struct {
-	Name         string   `json:"name,omitempty"`
-	Host         string   `json:"host"`
-	Port         int      `json:"port,omitempty"`
-	TLS          *bool    `json:"tls,omitempty"`
-	Nick         string   `json:"nick"`
-	User         string   `json:"user,omitempty"`
-	Realname     string   `json:"realname,omitempty"`
-	SASLUser     string   `json:"sasl_user,omitempty"`
-	SASLPass     string   `json:"sasl_pass,omitempty"`
-	NickServPass string   `json:"nickserv_pass,omitempty"`
-	Channels     []string `json:"channels,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Host     string `json:"host"`
+	Port     int    `json:"port,omitempty"`
+	TLS      *bool  `json:"tls,omitempty"`
+	Nick     string `json:"nick"`
+	User     string `json:"user,omitempty"`
+	Realname string `json:"realname,omitempty"`
+	SASLUser string `json:"sasl_user,omitempty"`
+	SASLPass string `json:"sasl_pass,omitempty"`
+	// SASLPassEnv / NickServPassEnv name a daemon env variable
+	// holding the secret, so credentials can stay in .env while
+	// the account shape lives here. literal + env both set is a
+	// config error. resolved by Config.Accounts.
+	SASLPassEnv     string `json:"sasl_pass_env,omitempty"`
+	NickServPass    string `json:"nickserv_pass,omitempty"`
+	NickServPassEnv string `json:"nickserv_pass_env,omitempty"`
+	// StrictNick: nil = true (no alt nick, no unidentified
+	// join). false preserves alt-nick fallback per server.
+	StrictNick *bool `json:"strict_nick,omitempty"`
+	// LogDir overrides the session archive/ui namespace dir.
+	// empty = <daemon LogDir>/users/<account>/<server>.
+	LogDir   string   `json:"log_dir,omitempty"`
+	Channels []string `json:"channels,omitempty"`
+}
+
+// StrictNickEnabled: strict unless explicitly disabled.
+func (s ServerConfig) StrictNickEnabled() bool {
+	return s.StrictNick == nil || *s.StrictNick
 }
 
 // TLSEnabled mirrors the legacy default: tls on the tls port.
@@ -58,8 +75,16 @@ func (s ServerConfig) TLSEnabled() bool {
 type UserConfig struct {
 	Name string `json:"name"`
 	// EnabledFlag: nil = enabled. json key "enabled".
-	EnabledFlag *bool          `json:"enabled,omitempty"`
+	EnabledFlag *bool `json:"enabled,omitempty"`
+	// Admin is an api authorization role (kill switch,
+	// cross-account read, passcode/mcp auth target), never an
+	// irc-session mechanic.
+	Admin bool `json:"admin,omitempty"`
+	// KVBridge opts this account into the legacy kv surfaces
+	// (ingest, outbox polling, /ai shim, /np). default off.
+	KVBridge    bool           `json:"kv_bridge,omitempty"`
 	APIToken    string         `json:"api_token,omitempty"`
+	APITokenEnv string         `json:"api_token_env,omitempty"`
 	Servers     []ServerConfig `json:"servers"`
 }
 
@@ -99,6 +124,9 @@ func LoadUsersFile(path string) ([]UserConfig, error) {
 			return nil, fmt.Errorf("users file: duplicate user %q", u.Name)
 		}
 		seenUsers[u.Name] = true
+		if u.APIToken != "" && u.APITokenEnv != "" {
+			return nil, fmt.Errorf("users file: user %s sets both api_token and api_token_env", u.Name)
+		}
 		seenServers := map[string]bool{}
 		for j := range u.Servers {
 			s := &u.Servers[j]
@@ -115,6 +143,12 @@ func LoadUsersFile(path string) ([]UserConfig, error) {
 				return nil, fmt.Errorf("users file: user %s duplicate server %q", u.Name, s.Name)
 			}
 			seenServers[s.Name] = true
+			if s.SASLPass != "" && s.SASLPassEnv != "" {
+				return nil, fmt.Errorf("users file: user %s server %s sets both sasl_pass and sasl_pass_env", u.Name, s.Name)
+			}
+			if s.NickServPass != "" && s.NickServPassEnv != "" {
+				return nil, fmt.Errorf("users file: user %s server %s sets both nickserv_pass and nickserv_pass_env", u.Name, s.Name)
+			}
 			if s.Port == 0 {
 				s.Port = 6697
 			}

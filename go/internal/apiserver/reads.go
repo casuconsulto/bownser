@@ -224,10 +224,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conv := r.URL.Query().Get("conversation")
-	// f27: search without a conversation searches the primary
-	// archive namespace; only primary/machine may do that.
+	// search without a conversation searches the default
+	// archive namespace; only admin/machine may do that.
 	if conv == "" {
-		if u := s.authedUser(r); u != "machine" && u != s.primaryUser() {
+		if u := s.authedUser(r); u != "machine" && !s.isAdmin(u) {
 			forbidden(w)
 			return
 		}

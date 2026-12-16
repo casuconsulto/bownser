@@ -68,8 +68,8 @@ func (d *Daemon) handleAck(ids []string) {
 		}
 	}
 	success := true
-	if len(kvIDs) > 0 && !d.isChild {
-		// kv ack is the primary user's transport (f27)
+	if len(kvIDs) > 0 && d.kvBridge() {
+		// kv ack is the kv_bridge account's transport
 		success = d.rootDaemon().api.Ack(kvIDs)
 	}
 	d.inFlightMu.Lock()
@@ -119,8 +119,8 @@ func (d *Daemon) handleOutboundEcho(msg sendqueue.Message, line string) {
 	d.logNDJSON(echo)
 	d.recordRecent(msg.Channel, echo)
 	d.publishEvent(echo)
-	if d.isChild {
-		return // f27: child echo never enters oz's kv ingest
+	if !d.kvBridge() {
+		return // echo never enters kv ingest for other accounts
 	}
 	d.bufferMu.Lock()
 	if len(d.buffer) >= d.bufferCap {
@@ -200,7 +200,7 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 	if !ok {
 		// kv refusing (rate limit / outage): back off hard
 		// instead of polling at fast cadence into the limit.
-		// ws is the primary transport since f24; kv sends
+		// ws is the main transport; kv sends
 		// (rollback/mcp) tolerate the delay, kv quota does not
 		// tolerate the hammering.
 		waitSec := math.Min(30, math.Max(2.5, idleInterval*2))
@@ -230,7 +230,7 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 		err := d.submitPersisted(outboxstore.Item{
 			ID: item.ID, Source: "kv", Channel: item.Channel,
 			Text: item.Text, Kind: item.Kind, TS: item.TS, Raw: item.Raw,
-			User: d.primaryUser(), Server: d.cfg.IRCServer,
+			User: d.userName(), Server: d.serverLabel(),
 		})
 		if err != nil {
 			d.logf("outbox: item %s not accepted (%v); left in kv", item.ID, err)
@@ -258,9 +258,9 @@ func (d *Daemon) submitOutbound(mid, channel, text, kind string, ts *float64, ra
 	// the ui sends kind "message" for normal chat lines;
 	// anything else (action/join/part/raw) is never a command.
 	if kind == "privmsg" || kind == "message" {
-		// /np + /ai shim are oz-session features; on a child
-		// session the same text is ordinary chat (f27/f30).
-		if _, isNP := parseNPCommand(text); isNP && !d.isChild {
+		// /np + /ai shim are kv_bridge features; on other
+		// sessions the same text is ordinary chat.
+		if _, isNP := parseNPCommand(text); isNP && d.kvBridge() {
 			go d.handleNPCommand(mid, channel, text)
 			return nil
 		}

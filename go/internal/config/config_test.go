@@ -81,6 +81,8 @@ func TestLoadEnvFile(t *testing.T) {
 // f1: defaults are the box defaults, every key.
 func TestDefaults(t *testing.T) {
 	cfg := FromEnv(filepath.Join(t.TempDir(), "missing"), lookupFrom(nil))
+	cfg.envLookup = nil // func field; resolution covered in accounts tests
+	cfg.fromEnv = false
 	want := Config{
 		IRCServer: "irc.libera.chat", IRCPort: 6697, IRCTLS: true,
 		IRCNick: "bouncer_bot", IRCUser: "bouncer_bot",
@@ -96,6 +98,7 @@ func TestDefaults(t *testing.T) {
 		ArchiveBase:             "http://127.0.0.1:8014", // f23
 		PrimaryUser:             "oz",                    // f27
 		LedgerMaxBytes:          8 << 20,                 // f33
+		HolderBuffer:            10000,
 		ArchiveFlushIntervalSec: 3600, LogDir: "logs",
 	}
 	if !reflect.DeepEqual(cfg, want) {

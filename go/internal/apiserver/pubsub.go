@@ -167,18 +167,17 @@ func (s *Server) publish(env envelope) {
 	}
 }
 
-// canReceive (f27 isolation + f31 read mirror): targeted
-// envelopes reach the owning user's connections and machine.
-// read-shaped envelopes (event/users/conversations/status) for
-// another user also reach the primary user (oz's read-only
-// tacitus view; envelope user names the owner so clients
-// filter by view). mark_read/send_state never mirror, and no
-// other cross-user delivery exists (tacitus never sees oz).
+// canReceive: targeted envelopes reach the owning account's
+// connections and machine. read-shaped envelopes
+// (event/users/conversations/status) for another account also
+// reach admin accounts (read-only mirror; envelope user names
+// the owner so clients filter by view). mark_read/send_state
+// never mirror, and no other cross-account delivery exists.
 func (s *Server) canReceive(user string, env envelope) bool {
 	if env.target == "" || user == env.target || user == "machine" {
 		return true
 	}
-	if user != s.primaryUser() {
+	if !s.isAdmin(user) {
 		return false
 	}
 	switch env.Type {
@@ -223,11 +222,11 @@ func (s *Server) PublishConversationsFor(user string) {
 		Conversations: s.conversationsFor(user), target: user})
 }
 
-// knownUsers: publish fan-out list (primary first, deduped).
+// knownUsers: publish fan-out list (default first, deduped).
 func (s *Server) knownUsers() []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, u := range append([]string{s.primaryUser()}, s.opts.KnownUsers...) {
+	for _, u := range append([]string{s.defaultUser()}, s.opts.KnownUsers...) {
 		if u != "" && !seen[u] {
 			seen[u] = true
 			out = append(out, u)
@@ -248,7 +247,7 @@ func (s *Server) PublishStatus() {
 // PublishSendState: queue lifecycle for a client-published
 // message (f22 persistent queue publishes the same shape).
 func (s *Server) PublishSendState(clientID, state string) {
-	s.PublishSendStateFor(s.primaryUser(), clientID, state)
+	s.PublishSendStateFor(s.defaultUser(), clientID, state)
 }
 
 func (s *Server) PublishSendStateFor(user, clientID, state string) {
@@ -328,7 +327,7 @@ func (s *Server) helloEnvelopeLocked(h *hub, user string) envelope {
 	convs := s.conversationsFor(user)
 	markerUser := user
 	if user == "machine" {
-		markerUser = s.primaryUser()
+		markerUser = s.defaultUser()
 	}
 	mr := make(map[string]string, len(h.markRead[markerUser]))
 	for k, v := range h.markRead[markerUser] {

@@ -26,7 +26,7 @@ func (d *Daemon) openOutboxStore() {
 		return
 	}
 	if path == "" {
-		dir := d.cfg.LogDir
+		dir := d.daemonLogDir
 		if dir == "" {
 			dir = "logs"
 		}
@@ -34,8 +34,8 @@ func (d *Daemon) openOutboxStore() {
 	}
 	store, err := outboxstore.Open(path, outboxstore.Options{
 		MaxPending:    d.cfg.OutboxMaxPending,
-		PrimaryUser:   d.primaryUser(),
-		PrimaryServer: d.cfg.IRCServer,
+		DefaultUser:   d.defaultUser(),
+		DefaultServer: d.cfg.IRCServer,
 		Logf:          d.logf,
 	})
 	if err != nil {
@@ -108,7 +108,7 @@ func (d *Daemon) handleSendFail(msg sendqueue.Message) {
 func (d *Daemon) submitPersisted(item outboxstore.Item) error {
 	d = d.rootDaemon() // journal lives on the root (f27)
 	if item.User == "" {
-		item.User = d.primaryUser()
+		item.User = d.defaultUser()
 	}
 	if item.Server == "" {
 		item.Server = d.cfg.IRCServer
@@ -146,7 +146,7 @@ func (d *Daemon) dispatch(item outboxstore.Item) {
 	root := d.rootDaemon()
 	user := item.User
 	if user == "" {
-		user = root.primaryUser()
+		user = root.defaultUser()
 	}
 	sess := root.sessionFor(user, item.Server)
 	if sess == nil {
@@ -240,7 +240,7 @@ func (d *Daemon) retryLoop(ctx context.Context) {
 				// never blocks another's redispatch (f27)
 				user := item.User
 				if user == "" {
-					user = d.primaryUser()
+					user = d.defaultUser()
 				}
 				sess := d.sessionFor(user, item.Server)
 				if sess == nil || !sess.enabled() ||

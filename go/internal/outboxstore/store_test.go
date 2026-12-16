@@ -264,10 +264,10 @@ func TestAckUnknownIDIsNoop(t *testing.T) {
 
 // f27: read markers are per-user; pre-f27 journal records
 // (conversation irc:<server>:<channel>, no user) migrate to the
-// primary user under the final id shape, no loss.
+// default account under the final id shape, no loss.
 func TestMarkReadPerUserAndLegacyMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.ndjson")
-	opts := Options{PrimaryUser: "oz", PrimaryServer: "ircd.chat"}
+	opts := Options{DefaultUser: "oz", DefaultServer: "ircd.chat"}
 	s, err := Open(path, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -307,10 +307,10 @@ func TestMarkReadPerUserAndLegacyMigration(t *testing.T) {
 }
 
 // f27: pending items carry user+server routing; legacy items
-// without them default to primary at read time via NormalizeItem.
+// without them default to default at read time via NormalizeItem.
 func TestItemUserServerRouting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.ndjson")
-	s, err := Open(path, Options{PrimaryUser: "oz", PrimaryServer: "ircd.chat"})
+	s, err := Open(path, Options{DefaultUser: "oz", DefaultServer: "ircd.chat"})
 	if err != nil {
 		t.Fatal(err)
 	}

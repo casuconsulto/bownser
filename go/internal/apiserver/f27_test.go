@@ -82,7 +82,7 @@ func f27Server(t *testing.T) (*Server, *[]Command) {
 		Secret:       "test-secret",
 		MachineToken: "machine-tok",
 		UserTokens:   map[string]string{"tacitus": "tacitus-tok"},
-		PrimaryUser:  "oz", PrimaryServer: "ircd.chat",
+		DefaultUser:  "oz", DefaultServer: "ircd.chat", AdminUsers: []string{"oz"}, MCPUser: "oz",
 		KnownUsers: []string{"oz", "tacitus"},
 		State:      fakeUserState{},
 		Ledger:     ledger,

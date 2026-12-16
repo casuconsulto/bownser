@@ -35,6 +35,8 @@ func testServer(t *testing.T, mutate func(*Options)) *httptest.Server {
 		Secret:       "test-secret",
 		MachineToken: "machine-token-123",
 		State:        fakeState{},
+		DefaultUser:  "oz",
+		AdminUsers:   []string{"oz"},
 	}
 	if mutate != nil {
 		mutate(&opts)
@@ -221,7 +223,8 @@ func TestUnknownPathAuthed404Unauthed401(t *testing.T) {
 func TestMCPTokenActsAsPrimary(t *testing.T) {
 	srv := testServer(t, func(o *Options) {
 		o.MCPToken = "mcp-token-456"
-		o.PrimaryUser = "oz"
+		o.DefaultUser = "oz"
+		o.AdminUsers = []string{"oz"}
 	})
 	resp := get(t, srv.URL+"/status", "mcp-token-456")
 	if resp.StatusCode != 200 {

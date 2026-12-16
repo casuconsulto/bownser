@@ -284,8 +284,8 @@ func (d *Daemon) executeControl(mid, channel, action, text, user string) (*sendq
 	if plan.uiRemove != "" {
 		d.uiConvRemove(plan.uiRemove)
 	}
-	// f29: join/part update + persist the channel set (child
-	// sessions; primary stays env-configured).
+	// join/part update + persist the channel set, every
+	// account (lifecycle.go).
 	d.noteChannelJoinPart(action, channel)
 	if plan.whois != "" {
 		d.awaitWhois(plan.whois, channel)

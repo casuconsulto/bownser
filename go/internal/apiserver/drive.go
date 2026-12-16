@@ -104,14 +104,14 @@ func (s *Server) handleJoinPart(action string) http.HandlerFunc {
 	}
 }
 
-// handleUserState is the f29 kill switch: POST /user-state
-// {user, enabled}. oz (primary session) and machine hold it; a
-// user can never flip themselves or anyone else. disable drops
-// the connection, config retained; enable reconnects + rejoins
+// handleUserState is the kill switch: POST /user-state
+// {user, enabled}. admin accounts and machine hold it; an
+// account can never flip itself. disable drops the
+// connection, config retained; enable reconnects + rejoins
 // the persisted channel set (daemon side).
 func (s *Server) handleUserState(w http.ResponseWriter, r *http.Request) {
 	actor := s.authedUser(r)
-	if actor != "machine" && actor != s.primaryUser() {
+	if actor != "machine" && !s.isAdmin(actor) {
 		forbidden(w)
 		return
 	}

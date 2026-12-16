@@ -8,25 +8,25 @@ import (
 	"github.com/ozmos343/bownser/go/internal/apiserver"
 )
 
-// f20: daemon as apiserver.State. f27: conversation ids final
-// shape irc:<user>:<server>:<channel-or-dm-nick> (pre-f27 alias
-// irc:<server>:<channel> resolves to the primary session).
+// daemon as apiserver.State. conversation ids:
+// irc:<user>:<server>:<channel-or-dm-nick> (legacy alias
+// irc:<server>:<channel> resolves to the default account).
 
 func (d *Daemon) Status() apiserver.Status {
-	return d.StatusFor(d.primaryUser())
+	return d.StatusFor(d.defaultUser())
 }
 
-// StatusFor is the f27 per-user status: top-level nick/server/
-// connected are the acting user's first session (primary for
-// oz/machine); servers[] lists every (user, server) the acting
-// user may see — primary + machine see all, others only their
-// own. disabled sessions report enabled=false.
+// StatusFor is per-user status: top-level nick/server/
+// connected are the acting user's first session; servers[]
+// lists every (user, server) the acting user may see — admin
+// + machine see all, others only their own. disabled
+// sessions report enabled=false.
 func (d *Daemon) StatusFor(user string) apiserver.Status {
 	root := d.rootDaemon()
 	var servers []apiserver.ServerStatus
 	var mine *Daemon
 	for _, sess := range root.sessions() {
-		if user != "machine" && user != root.primaryUser() &&
+		if user != "machine" && !root.isAdminUser(user) &&
 			sess.userName() != user {
 			continue
 		}
@@ -54,9 +54,9 @@ func (d *Daemon) StatusFor(user string) apiserver.Status {
 	}
 }
 
-// ConversationsFor: machine sees every session's list; a user
-// sees only their own sessions' (f27 isolation; oz's read-only
-// tacitus view is f31).
+// ConversationsFor: machine sees every session's list; a
+// user sees only their own (admin read-only view of another
+// account goes through apiserver's ?user= gate).
 func (d *Daemon) ConversationsFor(user string) []apiserver.Conversation {
 	root := d.rootDaemon()
 	var out []apiserver.Conversation
@@ -71,7 +71,7 @@ func (d *Daemon) ConversationsFor(user string) []apiserver.Conversation {
 }
 
 func (d *Daemon) Conversations() []apiserver.Conversation {
-	return d.ConversationsFor(d.primaryUser())
+	return d.ConversationsFor(d.defaultUser())
 }
 
 // sessionConversations is one session's conversation list.
@@ -92,14 +92,10 @@ func (d *Daemon) sessionConversations() []apiserver.Conversation {
 	for _, ch := range d.uiConvList() {
 		ui[ch] = true
 	}
-	if d.isChild {
-		// f31: a child session's configured channels are its
-		// presence set; oz's read-only view lists them even if
-		// the child's ui-list file predates a join. (oz's own
-		// daemon-only channels stay hidden, dec 7 ruling.)
-		for _, ch := range d.cfg.IRCChannels {
-			ui[ch] = true
-		}
+	// configured channels are the presence set; listed even
+	// if the ui-list file predates a join. uniform per account.
+	for _, ch := range d.cfg.IRCChannels {
+		ui[ch] = true
 	}
 	add := func(channel string, users int) {
 		if seen[channel] {

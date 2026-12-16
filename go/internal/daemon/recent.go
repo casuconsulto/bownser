@@ -154,9 +154,9 @@ func (d *Daemon) loadUIConversations() {
 		}
 	}
 	if len(d.uiConvs) == 0 {
-		// first run: kv parity seed (#tcpdirect default, primary
-		// only) plus configured channels for this session.
-		if !d.isChild {
+		// first run: kv parity seed (#tcpdirect, kv_bridge
+		// account only) plus configured channels.
+		if d.kvBridge() {
 			d.uiConvs["#tcpdirect"] = true
 		}
 		for _, ch := range d.cfg.IRCChannels {

@@ -31,10 +31,10 @@ func parseAIShim(text string) (string, bool) {
 	return strings.TrimSpace(rest), true
 }
 
-// aiShimApplies: oz-session only (child /ai is ordinary chat,
-// f27), and inside the rollout staging list when one is set.
+// aiShimApplies: kv_bridge account only (elsewhere /ai is
+// ordinary chat), inside the staging list when one is set.
 func (d *Daemon) aiShimApplies(channel string) bool {
-	if d.isChild || channel == "" {
+	if !d.kvBridge() || channel == "" {
 		return false
 	}
 	list := d.rootDaemon().cfg.AIShimChannels

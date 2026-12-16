@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,34 +58,38 @@ type Options struct {
 	Version string
 }
 
+// Daemon is the coordinator plus one session. every account
+// session (this one and d.others) is built by the same
+// newSession path from its account config; the coordinator
+// additionally owns shared api server, outbox journal, and
+// sent-ledger. account differences are config values (admin,
+// kv_bridge, strict_nick), never session kinds.
 type Daemon struct {
 	cfg config.Config
-	// f27: sessionUser/serverName identify this (user, server)
-	// session; empty = primary user on cfg.IRCServer. root is
-	// the primary daemon owning shared api/outbox/ledger;
-	// nil = self. children are additional sessions.
+	// account/serverCfg identify this session.
+	account     config.UserConfig
+	serverCfg   config.ServerConfig
 	sessionUser string
 	serverName  string
-	// enabledFlag (f29): kill-switch state, flipped at runtime
-	// by oz; atomic because api/status/supervisor read it
-	// concurrently with the flip.
+	// enabledFlag: kill-switch state; atomic because
+	// api/status/supervisor read it concurrently with flips.
 	enabledFlag atomic.Bool
-	isChild     bool
-	// child lifecycle (f29): per-child supervisor context +
-	// cancel, guarded by lifeMu. nil cancel = not running.
-	lifeMu      sync.Mutex
-	childCancel context.CancelFunc
-	root        *Daemon
-	children    []*Daemon
-	ledger      *sentledger.Ledger
-	api         API
-	outbox      API
-	logf        func(format string, args ...any)
-	opts        Options
+	// per-session supervisor context + cancel, guarded by
+	// lifeMu. nil cancel = not running.
+	lifeMu       sync.Mutex
+	sessCancel   context.CancelFunc
+	root         *Daemon // coordinator; nil = self
+	daemonLogDir string  // shared journal/ledger base
+	others       []*Daemon
+	ledger       *sentledger.Ledger
+	api          API
+	outbox       API
+	logf         func(format string, args ...any)
+	opts         Options
 
 	apiServer *apiserver.Server
-	// f22 persistent outbox journal; nil = disabled/unavailable
-	// (f21 in-memory behavior, logged at startup)
+	// persistent outbox journal; nil = disabled/unavailable
+	// (in-memory behavior, logged at startup)
 	outboxStore *outboxstore.Store
 	client      *irc.Client
 	state       *channelstate.State
@@ -93,7 +98,7 @@ type Daemon struct {
 	ndjson      *archive.NdjsonLogger
 	drive       *archive.DriveArchiver
 
-	// ingest buffer: bounded, drop-oldest, as python's deque
+	// ingest buffer: bounded, drop-oldest
 	bufferMu  sync.Mutex
 	buffer    []*irc.Event
 	bufferCap int
@@ -108,7 +113,6 @@ type Daemon struct {
 	inFlightMu sync.Mutex
 	inFlight   map[string]bool
 
-	// f24 recent ring + ui conversation list; f32 whois/away waits
 	recentMu   sync.Mutex
 	recent     map[string][]*irc.Event
 	uiMu       sync.Mutex
@@ -120,25 +124,56 @@ type Daemon struct {
 	runningMu sync.Mutex
 	running   bool
 	cancel    context.CancelFunc
-	runCtx    context.Context // root ctx while running (f29 child starts)
+	runCtx    context.Context // coordinator ctx while running
 	wg        sync.WaitGroup
 }
 
-// primaryUser is the legacy-config user (f27 user one).
-func (d *Daemon) primaryUser() string {
-	if d.cfg.PrimaryUser != "" {
-		return d.cfg.PrimaryUser
-	}
-	return "oz"
+// defaultUser is the account legacy ids/defaults resolve to.
+func (d *Daemon) defaultUser() string {
+	return d.rootDaemon().cfg.DefaultAccountName()
 }
 
-// userName is this daemon session's user. the primary daemon is
-// the primary user; f27 child sessions override via sessionUser.
+// isAdminUser reports the admin role for an account name.
+func (d *Daemon) isAdminUser(name string) bool {
+	return d.rootDaemon().cfg.IsAdmin(name)
+}
+
+// kvBridge reports whether this session opted into the legacy
+// kv surfaces (ingest/outbox/shim/np).
+func (d *Daemon) kvBridge() bool { return d.account.KVBridge }
+
+// userName is this session's account name.
 func (d *Daemon) userName() string {
 	if d.sessionUser != "" {
 		return d.sessionUser
 	}
-	return d.primaryUser()
+	return d.defaultUser()
+}
+
+// sessionConfig derives a session's config from daemon config
+// plus its account/server entry. one path for every account.
+func sessionConfig(base config.Config, account config.UserConfig, srv config.ServerConfig) config.Config {
+	cfg := base
+	cfg.IRCServer = srv.Host
+	cfg.IRCPort = srv.Port
+	cfg.IRCTLS = srv.TLSEnabled()
+	cfg.IRCNick = srv.Nick
+	cfg.IRCUser = srv.User
+	cfg.IRCRealname = srv.Realname
+	cfg.IRCSASLUser = srv.SASLUser
+	cfg.IRCSASLPass = srv.SASLPass
+	cfg.IRCChannels = append([]string(nil), srv.Channels...)
+	logDir := base.LogDir
+	if logDir == "" {
+		logDir = "logs"
+	}
+	if srv.LogDir != "" {
+		cfg.LogDir = srv.LogDir
+	} else {
+		cfg.LogDir = filepath.Join(logDir, "users", account.Name, srv.Name)
+	}
+	cfg.ArtModelShadowLogPath = filepath.Join(cfg.LogDir, "art-model-shadow.ndjson")
+	return cfg
 }
 
 func New(opts Options) *Daemon {
@@ -147,55 +182,80 @@ func New(opts Options) *Daemon {
 	if logf == nil {
 		logf = log.Printf
 	}
-	d := &Daemon{
-		cfg:       cfg,
-		logf:      logf,
-		opts:      opts,
-		state:     channelstate.New(cfg.IRCNick),
-		bufferCap: cfg.MaxIngestBufferSize,
-		lastAct:   time.Now(),
-		inFlight:  map[string]bool{},
+	accounts := cfg.Accounts()
+	if cfg.UsersLoadErr != "" {
+		logf("users file: %s (continuing with %d account(s))",
+			cfg.UsersLoadErr, len(accounts))
 	}
-	d.enabledFlag.Store(true) // primary always enabled
+	if cfg.LegacySynthesized() {
+		logf("accounts: legacy env irc keys synthesized account %q (migration; add it to the users file to cut over)",
+			cfg.LegacyAccountName())
+	}
+	// coordinator session: default account's first server, else
+	// first account, else a placeholder so the api still serves.
+	var rootAccount config.UserConfig
+	var rootServer config.ServerConfig
+	found := false
+	for _, u := range accounts {
+		if u.Name == cfg.DefaultAccountName() && len(u.Servers) > 0 {
+			rootAccount, rootServer, found = u, u.Servers[0], true
+			break
+		}
+	}
+	if !found {
+		for _, u := range accounts {
+			if len(u.Servers) > 0 {
+				rootAccount, rootServer, found = u, u.Servers[0], true
+				break
+			}
+		}
+	}
+	if !found {
+		rootAccount = config.UserConfig{Name: cfg.DefaultAccountName(), Admin: true, KVBridge: true}
+		rootServer = config.ServerConfig{
+			Name: cfg.IRCServer, Host: cfg.IRCServer, Port: cfg.IRCPort,
+			Nick: cfg.IRCNick, User: cfg.IRCUser, Realname: cfg.IRCRealname,
+			SASLUser: cfg.IRCSASLUser, SASLPass: cfg.IRCSASLPass,
+			LogDir: cfg.LogDir, Channels: cfg.IRCChannels,
+		}
+		if rootServer.Port == 0 {
+			rootServer.Port = 6697
+		}
+		logf("accounts: no account sessions configured; api-only placeholder for %q", rootAccount.Name)
+	}
+	scfg := sessionConfig(cfg, rootAccount, rootServer)
+	d := &Daemon{
+		cfg:         scfg,
+		account:     rootAccount,
+		serverCfg:   rootServer,
+		sessionUser: rootAccount.Name,
+		serverName:  rootServer.Name,
+		logf:        logf,
+		opts:        opts,
+		state:       channelstate.New(scfg.IRCNick),
+		bufferCap:   cfg.MaxIngestBufferSize,
+		lastAct:     time.Now(),
+		inFlight:    map[string]bool{},
+	}
+	d.enabledFlag.Store(rootAccount.Enabled())
 	if d.bufferCap <= 0 {
-		// python deque(maxlen=0) drops everything; a zero/negative
-		// config value is an operator error, not a mode. keep the
-		// python default rather than silently eating all ingest.
 		d.bufferCap = 5000
 	}
-	d.api = opts.API
-	if d.api == nil {
-		d.api = apiclient.New(cfg.BouncerAPIBase, cfg.BouncerAPIToken,
-			apiclient.Options{Logf: logf})
-	}
-	d.outbox = opts.OutboxAPI
-	if d.outbox == nil {
-		d.outbox = apiclient.New(cfg.BouncerAPIBase, cfg.BouncerAPIToken,
-			apiclient.Options{Logf: logf})
-	}
-	d.client = irc.NewClient(irc.ClientConfig{
-		Server:   cfg.IRCServer,
-		Port:     cfg.IRCPort,
-		TLS:      cfg.IRCTLS,
-		Nick:     cfg.IRCNick,
-		User:     cfg.IRCUser,
-		Realname: cfg.IRCRealname,
-		Channels: cfg.IRCChannels,
-		SASLUser: cfg.IRCSASLUser,
-		SASLPass: cfg.IRCSASLPass,
-		OnEvent:  d.HandleEvent,
-		Logf:     logf,
-	})
-	d.connectedFn = d.client.IsConnected
-	d.burst = d.newBurst()
-	d.initSendQueue()
-	d.initArchive()
+	// shared journal/ledger live at daemon log dir, not the
+	// session namespace.
+	d.daemonLogDir = cfg.LogDir
 	d.openOutboxStore()
 	d.openLedger()
-	d.loadUIConversations()
-	// f20/f21 api server exists from construction so publish
-	// points never nil-check transport state; listener itself
-	// starts only when configured (startAPI).
+	d.initSession(opts)
+	// api server exists from construction so publish points
+	// never nil-check transport state; listener starts only
+	// when configured (startAPI).
+	var adminUsers []string
+	for _, u := range accounts {
+		if u.Admin {
+			adminUsers = append(adminUsers, u.Name)
+		}
+	}
 	d.apiServer = apiserver.New(apiserver.Options{
 		PasscodeHash:    cfg.APIPasscodeHash,
 		Secret:          cfg.APISessionSecret,
@@ -207,50 +267,73 @@ func New(opts Options) *Daemon {
 		OnUserState:     d.SetUserEnabled,
 		InitialMarkRead: d.initialMarkRead(),
 		OnMarkRead:      d.handleMarkRead,
-		// f23: nil when ARCHIVE_TOKEN unset (503, labeled);
-		// f27 wrapper scopes by conversation owner.
 		Archive: daemonArchive{root: d, client: apiserver.NewArchiveClient(
 			cfg.ArchiveBase, cfg.ArchiveToken, d.archiveResolve)},
-		// f27 auth scoping + f33 ledger query
 		UserTokens:    d.userTokens(),
-		PrimaryUser:   d.primaryUser(),
-		PrimaryServer: cfg.IRCServer,
-		KnownUsers:    d.knownUsersPreChildren(),
+		AdminUsers:    adminUsers,
+		DefaultUser:   cfg.DefaultAccountName(),
+		DefaultServer: rootServer.Name,
+		MCPUser:       cfg.MCPAccountName(),
+		SessionUser:   cfg.PasscodeAccountName(),
+		KnownUsers:    d.knownUsers(),
 		Ledger:        d.ledger,
 		Logf:          logf,
 	})
-	d.buildChildren()
-	// children exist now: refresh publish fan-out user list
+	d.buildSessions(accounts, rootAccount.Name, rootServer.Name)
 	d.apiServer.SetKnownUsers(d.knownUsers())
 	return d
 }
 
-// knownUsersPreChildren: users from config before sessions are
-// built (api server construction order).
-func (d *Daemon) knownUsersPreChildren() []string {
-	out := []string{d.primaryUser()}
-	for _, u := range d.cfg.Users {
-		found := false
-		for _, existing := range out {
-			if existing == u.Name {
-				found = true
-			}
+// initSession wires one session's client/burst/queue/archive/
+// ui list. same path for every account; coordinator session
+// included. kv surfaces attach only to kv_bridge accounts.
+func (d *Daemon) initSession(opts Options) {
+	cfg := d.cfg
+	if d.kvBridge() {
+		d.api = opts.API
+		if d.api == nil {
+			d.api = apiclient.New(cfg.BouncerAPIBase, cfg.BouncerAPIToken,
+				apiclient.Options{Logf: d.logf})
 		}
-		if !found {
-			out = append(out, u.Name)
+		d.outbox = opts.OutboxAPI
+		if d.outbox == nil {
+			d.outbox = apiclient.New(cfg.BouncerAPIBase, cfg.BouncerAPIToken,
+				apiclient.Options{Logf: d.logf})
 		}
+	} else {
+		d.api = noopAPI{}
+		d.outbox = noopAPI{}
 	}
-	return out
+	d.client = irc.NewClient(irc.ClientConfig{
+		Server:       cfg.IRCServer,
+		Port:         cfg.IRCPort,
+		TLS:          cfg.IRCTLS,
+		Nick:         cfg.IRCNick,
+		User:         cfg.IRCUser,
+		Realname:     cfg.IRCRealname,
+		Channels:     cfg.IRCChannels,
+		SASLUser:     cfg.IRCSASLUser,
+		SASLPass:     cfg.IRCSASLPass,
+		NickServPass: d.serverCfg.NickServPass,
+		StrictNick:   d.serverCfg.StrictNickEnabled(),
+		OnEvent:      d.HandleEvent,
+		Logf:         d.logf,
+	})
+	d.connectedFn = d.client.IsConnected
+	d.burst = d.newBurst()
+	d.initSendQueue()
+	d.initArchive()
+	d.loadUIConversations()
 }
 
-// archiveResolve maps a primary conversation id (final or
+// archiveResolve maps a kv-bridge conversation id (final or
 // alias) to the archive service channel key.
 func (d *Daemon) archiveResolve(conversation string) (string, error) {
 	sess, channel, err := d.resolveConversation(conversation)
 	if err != nil {
 		return "", err
 	}
-	if sess.isChild {
+	if !sess.kvBridge() {
 		return "", fmt.Errorf("unknown conversation %q", conversation)
 	}
 	return channel, nil
@@ -380,8 +463,8 @@ func (d *Daemon) appendToIngest(events []*irc.Event) {
 		}
 		d.publishEvent(ev)
 	}
-	if d.isChild {
-		return // f27: child traffic never enters oz's kv namespace
+	if !d.kvBridge() {
+		return // only kv_bridge accounts enter the kv namespace
 	}
 	d.bufferMu.Lock()
 	for _, ev := range ingestEvents {
@@ -551,7 +634,7 @@ func (d *Daemon) logNDJSON(ev *irc.Event) {
 
 func (d *Daemon) initArchive() {
 	d.ndjson = archive.NewNdjsonLogger(d.cfg.LogDir, archive.Options{Logf: d.logf})
-	if d.cfg.ArchiveToDrive {
+	if d.cfg.ArchiveToDrive && d.root == nil {
 		d.drive = archive.NewDriveArchiver(archive.DriveOptions{
 			LogDir:            d.cfg.LogDir,
 			FlushInterval:     time.Duration(d.cfg.ArchiveFlushIntervalSec) * time.Second,
