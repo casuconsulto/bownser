@@ -176,7 +176,7 @@ func runDaemon(args []string) error {
 	logInfof("Nick: %s | Channels: %v", cfg.IRCNick, cfg.IRCChannels)
 	logInfof("API Base: %s", cfg.BouncerAPIBase)
 
-	d := daemon.New(daemon.Options{Config: cfg})
+	d := daemon.New(daemon.Options{Config: cfg, Version: versionString()})
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

@@ -148,6 +148,9 @@ type State struct {
 	// SnapshotAll reports them empty so the api overwrites the
 	// old stored list instead of leaving a stale one current.
 	cleared map[string]bool
+	// f23: last topic per channel (332/topic events), for the
+	// api conversation shape. kv users snapshot unchanged.
+	topics map[string]string
 }
 
 func New(selfNick string) *State {
@@ -156,6 +159,7 @@ func New(selfNick string) *State {
 		namesStage: map[string]map[string]*entry{},
 		SelfNick:   selfNick,
 		cleared:    map[string]bool{},
+		topics:     map[string]string{},
 	}
 }
 
@@ -183,6 +187,9 @@ func (s *State) PrefixFor(channel, nick string) string {
 	}
 	return prefix(e.modes)
 }
+
+// Topic is the last known topic for a channel, or "".
+func (s *State) Topic(channel string) string { return s.topics[channel] }
 
 // Snapshot is one channel's users: ops first, then halfops,
 // voiced, plain, alpha inside each tier.
@@ -390,6 +397,7 @@ func entriesEqual(a, b map[string]*entry) bool {
 }
 
 func (s *State) Clear(channel string) bool {
+	delete(s.topics, channel)
 	if _, ok := s.channels[channel]; ok {
 		delete(s.channels, channel)
 		s.cleared[channel] = true
@@ -407,6 +415,7 @@ func (s *State) ClearAll() bool {
 	}
 	s.channels = map[string]map[string]*entry{}
 	s.namesStage = map[string]map[string]*entry{}
+	s.topics = map[string]string{}
 	return true
 }
 
@@ -442,6 +451,11 @@ func (s *State) ApplyEvent(ev *irc.Event) bool {
 		return s.Remove(channel, victim)
 	case "mode":
 		return s.ApplyMode(channel, ev.Text)
+	case "topic":
+		if channel != "" {
+			s.topics[channel] = ev.Text
+		}
+		return false // topic is not membership; no snapshot dirty
 	case "names":
 		if begin, _ := ev.Extra["names_begin"].(bool); begin {
 			s.NamesBegin(channel)

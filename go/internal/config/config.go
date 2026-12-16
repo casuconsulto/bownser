@@ -59,6 +59,12 @@ type Config struct {
 	// f22 persistent outbox journal. empty path = default
 	// <LogDir>/outbox-journal.ndjson; "off" disables (f21
 	// in-memory behavior, labeled in daemon log).
+	// f23 archive proxy: history/search via the python archive
+	// service. token name matches the service's own env
+	// (ARCHIVE_TOKEN); empty = history/search 503, labeled.
+	ArchiveBase  string // BOWNSER_ARCHIVE_BASE, default http://127.0.0.1:8014
+	ArchiveToken string // ARCHIVE_TOKEN
+
 	OutboxJournalPath string // BOWNSER_OUTBOX_PATH
 	OutboxMaxPending  int    // BOWNSER_OUTBOX_MAX, default 5000
 
@@ -219,6 +225,10 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		APISessionSecret: getOr("BOUNCER_UI_SECRET", ""),
 		APIMachineToken:  getOr("BOWNSER_API_TOKEN", ""),
 		APITrustProxy:    ParseBool(get("BOWNSER_API_TRUST_PROXY"), false),
+
+		ArchiveBase: strings.TrimRight(
+			getOr("BOWNSER_ARCHIVE_BASE", "http://127.0.0.1:8014"), "/"),
+		ArchiveToken: getOr("ARCHIVE_TOKEN", ""),
 
 		OutboxJournalPath: getOr("BOWNSER_OUTBOX_PATH", ""),
 		OutboxMaxPending:  ParseInt(get("BOWNSER_OUTBOX_MAX"), 5000),

@@ -57,6 +57,10 @@ type Options struct {
 
 	// NowPlayingFetch overrides the /np endpoint fetch (tests).
 	NowPlayingFetch func() (map[string]any, error)
+
+	// Version is the build stamp (main's -ldflags versionString)
+	// surfaced in /status + /health; empty in tests/dev.
+	Version string
 }
 
 type Daemon struct {
@@ -174,7 +178,9 @@ func New(opts Options) *Daemon {
 		OnCommand:       d.handlePubsubCommand,
 		InitialMarkRead: d.initialMarkRead(),
 		OnMarkRead:      d.handleMarkRead,
-		Logf:            logf,
+		// f23: nil when ARCHIVE_TOKEN unset (503, labeled)
+		Archive: apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, d.parseConversation),
+		Logf:    logf,
 	})
 	return d
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strings"
 	"syscall"
 
 	"github.com/ozmos343/bownser/go/internal/apiserver"
@@ -37,6 +38,36 @@ func (s staticState) Conversations() []apiserver.Conversation {
 	return out
 }
 
+// f23: standalone api has no live membership; configured
+// channels report found-empty, dms their peer row.
+func (s staticState) Users(conversation string) ([]apiserver.User, bool) {
+	channel, err := s.resolve(conversation)
+	if err != nil {
+		return nil, false
+	}
+	if !strings.HasPrefix(channel, "#") && !strings.HasPrefix(channel, "&") {
+		return []apiserver.User{{Nick: channel}}, true
+	}
+	for _, ch := range s.cfg.IRCChannels {
+		if ch == channel {
+			return []apiserver.User{}, true
+		}
+	}
+	return nil, false
+}
+
+func (s staticState) resolve(conversation string) (string, error) {
+	prefix := "irc:" + s.cfg.IRCServer + ":"
+	if !strings.HasPrefix(conversation, prefix) {
+		return "", fmt.Errorf("unknown conversation %q", conversation)
+	}
+	channel := strings.TrimPrefix(conversation, prefix)
+	if channel == "" || strings.ContainsAny(channel, " \r\n\x00") {
+		return "", fmt.Errorf("bad channel in conversation id")
+	}
+	return channel, nil
+}
+
 func runAPI(args []string) error {
 	fs := flag.NewFlagSet("api", flag.ContinueOnError)
 	envFile := fs.String("env-file", envOr("ENV_FILE", ".env"), "path to .env configuration file")
@@ -58,6 +89,7 @@ func runAPI(args []string) error {
 		MachineToken: cfg.APIMachineToken,
 		TrustProxy:   cfg.APITrustProxy,
 		State:        staticState{cfg},
+		Archive:      apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, staticState{cfg}.resolve),
 	})
 	if !srv.Configured() {
 		return fmt.Errorf("no auth material configured " +

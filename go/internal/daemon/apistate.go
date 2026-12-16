@@ -17,12 +17,20 @@ func (d *Daemon) Status() apiserver.Status {
 		Nick:      d.cfg.IRCNick,
 		Server:    d.cfg.IRCServer,
 		Connected: d.connectedFn != nil && d.connectedFn(),
+		Version:   d.opts.Version,
 	}
 }
 
 func (d *Daemon) Conversations() []apiserver.Conversation {
 	d.stateMu.Lock()
 	snap := d.state.SnapshotAll()
+	topics := map[string]string{}
+	for ch := range snap {
+		topics[ch] = d.state.Topic(ch)
+	}
+	for _, ch := range d.cfg.IRCChannels {
+		topics[ch] = d.state.Topic(ch)
+	}
 	d.stateMu.Unlock()
 	seen := map[string]bool{}
 	var out []apiserver.Conversation
@@ -38,6 +46,7 @@ func (d *Daemon) Conversations() []apiserver.Conversation {
 			Channel:  channel,
 			Users:    users,
 			DM:       !strings.HasPrefix(channel, "#") && !strings.HasPrefix(channel, "&"),
+			Topic:    topics[channel],
 		})
 	}
 	for _, ch := range d.cfg.IRCChannels {
@@ -76,4 +85,41 @@ func (d *Daemon) startAPI(ctx context.Context) {
 			d.logf("api: listener error: %v", err)
 		}
 	}()
+}
+
+// Users is f23 snapshot-on-request: current membership + modes
+// for one conversation, replacing (at f24) users-dirty snapshot
+// shipping through ingest. unknown channel = not found; a
+// configured channel with no membership yet is found-empty; a
+// dm conversation reports its single peer row.
+func (d *Daemon) Users(conversation string) ([]apiserver.User, bool) {
+	channel, err := d.parseConversation(conversation)
+	if err != nil {
+		return nil, false
+	}
+	if !strings.HasPrefix(channel, "#") && !strings.HasPrefix(channel, "&") {
+		return []apiserver.User{{Nick: channel}}, true
+	}
+	d.stateMu.Lock()
+	defer d.stateMu.Unlock()
+	snap := d.state.SnapshotAll()
+	rows, known := snap[channel]
+	if !known {
+		for _, ch := range d.cfg.IRCChannels {
+			if ch == channel {
+				known = true
+				break
+			}
+		}
+	}
+	if !known {
+		return nil, false
+	}
+	users := make([]apiserver.User, 0, len(rows))
+	for _, row := range rows {
+		users = append(users, apiserver.User{
+			Nick: row.Nick, Modes: row.Modes, Prefix: row.Prefix,
+		})
+	}
+	return users, true
 }
