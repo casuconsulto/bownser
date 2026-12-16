@@ -44,7 +44,8 @@ func (m *HarnessModel) Complete(ctx context.Context, user, prompt string) (strin
 		"messages": []map[string]string{
 			{"role": "user", "content": prompt},
 		},
-		"max_tokens":  32,
+		"max_tokens":  16,
+		"stop":        []string{"\n"},
 		"temperature": 0.2,
 		"stream":      false,
 	})
@@ -96,15 +97,13 @@ func (m *HarnessModel) Complete(ctx context.Context, user, prompt string) (strin
 // trim gate downstream handles a chatty small model.
 func BuildPrompt(prefix string, hits []Hit) string {
 	var b strings.Builder
-	b.WriteString("you autocomplete one person's chat messages in their own voice. ")
-	b.WriteString("examples of messages they actually sent:\n")
+	b.WriteString("autocomplete this person's chat message in their voice. examples they sent:\n")
 	for _, h := range hits {
 		b.WriteString("- ")
 		b.WriteString(h.Text)
 		b.WriteByte('\n')
 	}
-	b.WriteString("\ncontinue this partial message. output only the words that come next, ")
-	b.WriteString("exactly as they would type them: no quotes, no explanation, no repeating the partial message.\n")
+	b.WriteString("\noutput only the next words of the partial message, no quotes or explanation.\n")
 	b.WriteString("partial: ")
 	b.WriteString(prefix)
 	b.WriteString("\ncontinuation:")

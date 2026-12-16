@@ -306,7 +306,7 @@ func (s *Service) Complete(ctx context.Context, user, prefix string) Result {
 	s.mu.Unlock()
 	var hits []Hit
 	if uc != nil {
-		hits = uc.index.Search(prefix, 6)
+		hits = uc.index.Search(prefix, 4)
 	}
 	if s.model != nil {
 		mctx, cancel := context.WithTimeout(ctx, s.timeout)
