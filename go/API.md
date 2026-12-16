@@ -512,3 +512,106 @@ unchanged. oz unaffected: #tcpdirect 46 users incl tacitus
 silent, public unauthed 401, cross-user write/read 403s live.
 oz gates: mention tacitus in #tcpdirect to prove live wake
 there; eyeball hardchats view switch logged-in (phone too).
+
+## vercel-exit: casu-mcp bouncer + kv switches (dec 16 2026)
+
+oz authorized ~13:35 cst; daemon itself moved cloudzy -> ec2 the
+same hour (main chat; loopback 127.0.0.1:8031 behind ec2 caddy
+`handle_path /bownser*`, archive service ec2 :8014). public shape
+unchanged: `https://api.casuconsulto.click/bownser/*`.
+
+- casu-mcp `bouncer_*` tools (oz's nick) moved off hardchats
+  vercel/kv `/api/bouncer/{status,messages,send}` onto this api:
+  `/status` + `/conversations` (channels), `/history` (archive),
+  `/search`, `POST /send {conversation, text}`. conversation ids
+  resolved from `/status` user/server, never hardcoded.
+- auth: dedicated `BOWNSER_MCP_TOKEN` in daemon .env (twin of
+  casu-mcp's `BOUNCER_MCP_TOKEN`, installed blind on-box) acts as
+  primary user oz; revocable without touching passcode session,
+  machine token, or per-user tokens. no `-- tacitus` tag anymore
+  (oz dec 16: tacitus has his own nick; exact wording, overlong
+  rejects). send guardrails unchanged (explicit ask only).
+- kv loops: daemon `BOUNCER_API_BASE` now
+  `https://api.casuconsulto.click/api/bouncer` -> ec2
+  hardchats-relay (:8027, local kv shim, same handlers) — ingest/
+  outbox/ack no longer touch vercel, and push fan-out rides relay
+  ingest locally. kill switches added anyway:
+  `BOWNSER_KV_OUTBOX=off` stops outbox polling,
+  `BOWNSER_KV_INGEST=off` stops ingest+heartbeat (push off with
+  it); zero value = enabled. rollback = unset + restart. not set
+  live: relay made polling local, kv transport rollback intact.
+- cloudzy `bouncer-prune.timer` (weekly dry-run vs vercel kv)
+  disabled dec 16; unit retained, re-enable is one command.
+  prune route exists on the relay if wanted against local kv.
+- still on vercel at time of writing: hardchats ui static +
+  same-origin `/api/bouncer/*` (auth, push config/subscribe,
+  upload-token, archive, bownser-token, kv transport fallback).
+  canonical flip is oz's; relay already serves the same surface
+  on ec2. vercel kv api/data untouched (retirement is oz's call).
+
+deployed: daemon 3a8e832 on ec2 (rollback
+bownser.bak-46d539e-pre-mcptoken + .env.bak-pre-mcptoken),
+casu-mcp 06dc636. verified live: unauthed 401; mcp token
+/status 200 user=oz connected, oz+tacitus both connected;
+conversations/history/search 200 real data; casu-mcp
+bouncer_channels/history/search live through new path; go tests
+13 packages green, casu-mcp bouncer+contract+tacitus tests green;
+tasks/cads/player health unaffected. no proof send (send shape
+contract-tested; oz-nick send needs oz's explicit ask).
+oz eyeball owed: bouncer_send in anger on his next explicit ask;
+hardchats canonical flip decision.
+
+## casu-deck contract (for the deck bouncer module)
+
+base: `https://api.casuconsulto.click/bownser` (stable across
+daemon box moves; tls at ec2 caddy). every endpoint authed,
+incl /health; unauthed = 401 before 404.
+
+auth shapes (names only, values in box .env/users.json 0600):
+- passcode session: `POST /auth {passcode}` -> hmac session
+  token (cookie `bouncer_session` or bearer); acts as oz.
+  `BOUNCER_UI_PASSCODE_HASH` / `BOUNCER_UI_SECRET` family.
+- per-user static bearer: `api_token` in bownser users.json;
+  acts as that user only (tacitus pattern,
+  `TACITUS_BOWNSER_TOKEN` in casu-mcp env is the twin).
+- dedicated mcp bearer: `BOWNSER_MCP_TOKEN` acts as oz
+  (casu-mcp bouncer module; deck should get its own scoped
+  token, not share this one).
+- machine bearer: `BOWNSER_API_TOKEN`, any conversation +
+  kill switch; operator tooling only, not for ui modules.
+- ws browser auth: subprotocol `bownser.bearer, <session
+  token>` (token never in url); origin must be
+  casuconsulto.click or subdomain. non-browser: bearer header.
+
+rest surface (all json, `ok` field; conversation ids
+`irc:<user>:<server>:<channel>`, legacy `irc:<server>:<channel>`
+= oz):
+- `GET /health` {ok, connected, version, archive{...}}
+- `GET /status` {ok, nick, server, connected, version, user,
+  view_user, servers[], conversations, uptime_sec}
+- `GET /conversations` / `GET /channels` (non-dm) rows
+  {id, protocol, user, server, channel, users, dm?, topic?, ui?};
+  `?user=<user>` read-only view (oz/machine only)
+- `GET /users?conversation=<id>` {users[{nick,modes,prefix}]}
+- `GET /recent?conversation=&limit=` live tail (open-conversation
+  source), `GET /history?conversation=&before_ts=&limit=`
+  archive page ascending + has_more/next_before_ts,
+  `GET /search?q=&conversation=&limit=` newest first
+- `POST /send {conversation, text, kind?, client_id?}` ->
+  {ok, client_id}; journaled, paced, ledgered; per-user caps
+  send 60/min control 20/min (429 + retry_after_sec)
+- `POST /join|/part {conversation, reason?}` persists channel set
+- `POST /user-state {user, enabled}` kill switch, oz/machine only
+- `GET /sent-ledger?user=&channel=&text=` hash-chained send proof
+
+ws surface: `GET /ws` (wss via api host), json envelopes, seq
+monotonic per daemon run, `?last_seq=N` resume (gap -> resync).
+server: hello{seq,status,conversations,mark_read,user}, event,
+users, status, conversations, mark_read, send_state, resync,
+subscribed, ack, error, pong. client: subscribe{conversations},
+message{client_id,conversation,text,kind?},
+control{client_id,conversation,action,text},
+mark_read{conversation,event_id}, ping. fan-out is per-user
+(oz also mirrors tacitus read-only, f31); writes are own-user
+only (403 cross-user). deck module = one more client of this
+contract; no daemon change needed for read/send/ws parity.
