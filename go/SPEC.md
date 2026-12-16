@@ -318,6 +318,37 @@ feature numbers continue the sequence, order is build order):
     matrix/discord same composer, protocol badge).
   guardrail: hardchats' identity is lean. capabilities earn their
   place by daily-driver value; no discord-clone accretion.
+- f32 fuller irc command set (oz, dec 16 2026 ~02:45 cst; next
+  free f-number, built with f24): standard slash commands through
+  daemon control events + hardchats ui — /op /deop /voice
+  /devoice /kick /ban /unban /mode /topic (set + bare shows)
+  /invite /whois /nick /join /part /msg /me /notice /away /back,
+  plus /quote raw escape (sanitized: single line, length-capped,
+  QUIT-family refused so a client cannot kill the daemon's irc
+  connection; auth-scoped like every control event). had before:
+  /ai /np /me /msg /join /part (ui) and control join/part/topic/
+  mode/raw (f21). unknown slash stays chat; // escapes to a
+  literal leading slash. whois/away numeric replies surface in
+  the ui as system rows in the requesting conversation.
+  execution is per-user shaped now: every control event carries
+  the session user (today the passcode session = oz, machine
+  bearer = machine) so f27 multi-user routes by user without a
+  protocol change. daemon also intercepts known slash commands
+  arriving as plain message text (kv rollback path + future
+  clients get the same semantics); the ui sends control events.
+  f24 kv decision (evidence at build, dec 16): kv demoted, not
+  retired. ui polling/send/users/archive move to f20-f23 + ws;
+  kv remains for (a) web-push subscriptions + ingest fan-out —
+  push has no daemon-side home yet, retiring ingest kills push,
+  (b) passcode auth + upload-token on vercel, (c) the rollback
+  transport: daemon keeps ingest/outbox loops and the ui keeps a
+  ?transport=kv path until parity is proven in daily use, then
+  ingest/outbox retire in a follow-up once push moves. auth:
+  ui obtains a bownser session token from a session-authed
+  same-origin endpoint (same BOUNCER_UI_SECRET family), holds it
+  in memory only, bearer for reads, ws subprotocol for the
+  socket (never in a url); cors allowlist is casuconsulto.click
+  + subdomains, auth still required on every endpoint incl ws.
 
 phase 2 — messenger:
 - f12 login spike: cookie session from oz-supplied file, list
