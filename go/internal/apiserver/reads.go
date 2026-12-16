@@ -243,3 +243,46 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, body)
 }
+
+// RecentProvider is the optional State extension for /recent
+// (f24): the daemon's in-memory tail per conversation, raw event
+// shape. this is what a client renders on open — archive history
+// lags the ndjson tail-import, kv's 500-window is gone, so the
+// live tail needs a daemon-side source. found=false = unknown
+// conversation (404).
+type RecentProvider interface {
+	Recent(conversation string, limit int) (any, bool)
+}
+
+func (s *Server) handleRecent(w http.ResponseWriter, r *http.Request) {
+	conv := r.URL.Query().Get("conversation")
+	if conv == "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "conversation required"})
+		return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "bad limit"})
+			return
+		}
+		limit = min(n, 200)
+	}
+	provider, ok := s.opts.State.(RecentProvider)
+	if !ok {
+		writeJSON(w, 503, map[string]any{"ok": false, "error": "recent unavailable"})
+		return
+	}
+	msgs, found := provider.Recent(conv, limit)
+	if !found {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": "unknown conversation"})
+		return
+	}
+	if msgs == nil {
+		msgs = []any{}
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "conversation": conv, "messages": msgs,
+	})
+}

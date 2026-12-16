@@ -38,6 +38,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,10 @@ type Conversation struct {
 	Users    int    `json:"users"`
 	DM       bool   `json:"dm,omitempty"`
 	Topic    string `json:"topic,omitempty"` // f23
+	// UI: conversation is on the ui list (explicit join / open
+	// dm), as opposed to merely joined by the daemon (f24;
+	// dec 7 ruling: the ui list is oz's, not the daemon's set).
+	UI bool `json:"ui,omitempty"`
 }
 
 // State is what the daemon exposes; f23 grows this surface.
@@ -105,8 +110,12 @@ type Options struct {
 	PublishLimitPerMinute int
 	// f23 history/search backend; nil = 503 archive unavailable.
 	Archive Archive
-	Logf    func(format string, args ...any)
-	Now     func() time.Time // tests
+	// SessionUser is the user a passcode-session token acts as
+	// (f32 per-user control shape; f27 maps tokens to users).
+	// zero = "oz". machine bearer acts as "machine".
+	SessionUser string
+	Logf        func(format string, args ...any)
+	Now         func() time.Time // tests
 }
 
 type Server struct {
@@ -156,12 +165,52 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /users", s.authed(s.handleUsers))
 	mux.HandleFunc("GET /history", s.authed(s.handleHistory))
 	mux.HandleFunc("GET /search", s.authed(s.handleSearch))
+	mux.HandleFunc("GET /recent", s.authed(s.handleRecent))
 	mux.HandleFunc("GET /ws", s.authed(s.handleWS))
 	// everything else: auth first, then 404 (no route oracle).
 	mux.HandleFunc("/", s.authed(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"ok": false, "error": "not found"})
 	}))
-	return s.rateLimit(mux)
+	return s.cors(s.rateLimit(mux))
+}
+
+// cors (f24): the hardchats ui lives on hardchats.* while the api
+// lives on api.*; bearer auth (no cookies cross-origin) + an
+// origin allowlist of casuconsulto.click and its subdomains.
+// preflight carries no auth material by design and is answered
+// before auth; every actual request still authenticates. no
+// allow-credentials: the session cookie stays same-origin.
+func corsOriginAllowed(origin string) bool {
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return false
+	}
+	host := u.Hostname()
+	return host == "casuconsulto.click" ||
+		strings.HasSuffix(host, ".casuconsulto.click")
+}
+
+func (s *Server) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if corsOriginAllowed(origin) {
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Add("Vary", "Origin")
+			if r.Method == http.MethodOptions &&
+				r.Header.Get("Access-Control-Request-Method") != "" {
+				h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+				h.Set("Access-Control-Max-Age", "86400")
+				w.WriteHeader(204)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ListenAndServe blocks; ctx cancel shuts down gracefully.
@@ -273,20 +322,55 @@ func (s *Server) verifySession(token string) bool {
 	return data.V == 1 && data.Exp > s.opts.Now().UnixMilli()
 }
 
-func (s *Server) authedRequest(r *http.Request) bool {
+// wsBearerProtocol is the subprotocol name a browser client
+// offers alongside its session token: browsers cannot set an
+// Authorization header on a websocket, and a token in the url
+// would land in proxy logs. the server selects only this name
+// back, never the token.
+const wsBearerProtocol = "bownser.bearer"
+
+func (s *Server) sessionUser() string {
+	if s.opts.SessionUser != "" {
+		return s.opts.SessionUser
+	}
+	return "oz"
+}
+
+// authedUser resolves the acting user for a request (f32):
+// passcode session (cookie, bearer, or ws subprotocol token) =
+// SessionUser; machine bearer = "machine". "" = unauthenticated.
+func (s *Server) authedUser(r *http.Request) string {
 	if c, err := r.Cookie("bouncer_session"); err == nil && s.verifySession(c.Value) {
-		return true
+		return s.sessionUser()
 	}
 	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, "Bearer ") {
-		return false
+	if strings.HasPrefix(auth, "Bearer ") {
+		presented := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+		if s.verifySession(presented) {
+			return s.sessionUser()
+		}
+		if s.opts.MachineToken != "" &&
+			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MachineToken)) == 1 {
+			return "machine"
+		}
+		return ""
 	}
-	presented := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-	if s.verifySession(presented) {
-		return true
+	// websocket subprotocol: "bownser.bearer, <session token>"
+	for _, v := range r.Header.Values("Sec-WebSocket-Protocol") {
+		parts := strings.Split(v, ",")
+		for i, p := range parts {
+			if strings.TrimSpace(p) == wsBearerProtocol && i+1 < len(parts) {
+				if s.verifySession(strings.TrimSpace(parts[i+1])) {
+					return s.sessionUser()
+				}
+			}
+		}
 	}
-	return s.opts.MachineToken != "" &&
-		subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MachineToken)) == 1
+	return ""
+}
+
+func (s *Server) authedRequest(r *http.Request) bool {
+	return s.authedUser(r) != ""
 }
 
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {

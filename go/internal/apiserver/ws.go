@@ -78,7 +78,18 @@ func upgradeWS(w http.ResponseWriter, r *http.Request) (*wsConn, error) {
 	}
 	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
 		"Upgrade: websocket\r\nConnection: Upgrade\r\n" +
-		"Sec-WebSocket-Accept: " + wsAcceptKey(r.Header.Get("Sec-WebSocket-Key")) + "\r\n\r\n"
+		"Sec-WebSocket-Accept: " + wsAcceptKey(r.Header.Get("Sec-WebSocket-Key")) + "\r\n"
+	// f24: browser clients offer "bownser.bearer, <token>"; select
+	// the name back (browsers abort if none of their offered
+	// protocols is selected), never echo the token itself.
+	for _, v := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for _, p := range strings.Split(v, ",") {
+			if strings.TrimSpace(p) == wsBearerProtocol {
+				resp += "Sec-WebSocket-Protocol: " + wsBearerProtocol + "\r\n"
+			}
+		}
+	}
+	resp += "\r\n"
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if _, err := brw.WriteString(resp); err != nil {
 		conn.Close()

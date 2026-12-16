@@ -52,8 +52,12 @@ type Command struct {
 	ClientID     string
 	Conversation string
 	Text         string
-	Kind         string // message kind: privmsg|action (default privmsg)
-	Action       string // control: join|part|topic|mode|raw
+	Kind         string // message kind: privmsg|action|notice
+	Action       string // control action (f32 set; daemon validates)
+	// User is the acting session user (f32): control execution
+	// is user-scoped now so f27 multi-user is routing, not a
+	// protocol change.
+	User string
 }
 
 type envelope struct {
@@ -72,6 +76,7 @@ type envelope struct {
 	Error         string            `json:"error,omitempty"`
 	Reason        string            `json:"reason,omitempty"`
 	Filter        []string          `json:"filter,omitempty"`
+	User          string            `json:"user,omitempty"`
 }
 
 type hub struct {
@@ -89,6 +94,7 @@ type wsClientConn struct {
 	filter map[string]bool // nil = all
 	done   chan struct{}
 	once   sync.Once
+	user   string // acting session user (f32)
 }
 
 func (c *wsClientConn) drop(code uint16, reason string) {
@@ -166,6 +172,16 @@ func (s *Server) PublishUsers(conversation string, users any) {
 	s.publish(envelope{Type: "users", Conversation: conversation, Users: raw})
 }
 
+// PublishConversations: the conversation list changed (join /
+// part / dm opened or closed); clients replace their list.
+func (s *Server) PublishConversations() {
+	convs := []Conversation{}
+	if s.opts.State != nil {
+		convs = s.opts.State.Conversations()
+	}
+	s.publish(envelope{Type: "conversations", Conversations: convs})
+}
+
 // PublishStatus: daemon status delta.
 func (s *Server) PublishStatus() {
 	st := Status{}
@@ -221,7 +237,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		bufSize = 128
 	}
 	c := &wsClientConn{ws: ws, send: make(chan []byte, bufSize),
-		done: make(chan struct{})}
+		done: make(chan struct{}), user: s.authedUser(r)}
 
 	// register + hello + replay atomically w.r.t. publish, so
 	// no envelope is missed or duplicated across the seam.
@@ -229,6 +245,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	h := s.hubLocked()
 	h.conns[c] = true
 	hello := s.helloEnvelopeLocked(h)
+	hello.User = c.user
 	helloData, _ := json.Marshal(hello)
 	c.send <- helloData
 	if raw := r.URL.Query().Get("last_seq"); raw != "" {
@@ -411,7 +428,7 @@ func (s *Server) wsReader(c *wsClientConn) {
 			err := s.opts.OnCommand(Command{
 				Type: msg.Type, ClientID: msg.ClientID,
 				Conversation: msg.Conversation, Text: msg.Text,
-				Kind: msg.Kind, Action: msg.Action,
+				Kind: msg.Kind, Action: msg.Action, User: c.user,
 			})
 			if err != nil {
 				s.sendEnv(c, envelope{Type: "error", ClientID: msg.ClientID,
