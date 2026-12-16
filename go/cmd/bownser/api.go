@@ -30,7 +30,8 @@ func (s staticState) Conversations() []apiserver.Conversation {
 	var out []apiserver.Conversation
 	for _, ch := range s.cfg.IRCChannels {
 		out = append(out, apiserver.Conversation{
-			ID: "irc:" + s.cfg.IRCServer + ":" + ch, Protocol: "irc",
+			ID:       "irc:" + s.primaryUser() + ":" + s.cfg.IRCServer + ":" + ch,
+			Protocol: "irc", User: s.primaryUser(),
 			Server: s.cfg.IRCServer, Channel: ch,
 		})
 	}
@@ -56,8 +57,19 @@ func (s staticState) Users(conversation string) ([]apiserver.User, bool) {
 	return nil, false
 }
 
+func (s staticState) primaryUser() string {
+	if s.cfg.PrimaryUser != "" {
+		return s.cfg.PrimaryUser
+	}
+	return "oz"
+}
+
 func (s staticState) resolve(conversation string) (string, error) {
-	prefix := "irc:" + s.cfg.IRCServer + ":"
+	// f27 final shape + pre-f27 alias
+	prefix := "irc:" + s.primaryUser() + ":" + s.cfg.IRCServer + ":"
+	if !strings.HasPrefix(conversation, prefix) {
+		prefix = "irc:" + s.cfg.IRCServer + ":"
+	}
 	if !strings.HasPrefix(conversation, prefix) {
 		return "", fmt.Errorf("unknown conversation %q", conversation)
 	}
@@ -84,12 +96,14 @@ func runAPI(args []string) error {
 		addr = "127.0.0.1:8015"
 	}
 	srv := apiserver.New(apiserver.Options{
-		PasscodeHash: cfg.APIPasscodeHash,
-		Secret:       cfg.APISessionSecret,
-		MachineToken: cfg.APIMachineToken,
-		TrustProxy:   cfg.APITrustProxy,
-		State:        staticState{cfg},
-		Archive:      apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, staticState{cfg}.resolve),
+		PasscodeHash:  cfg.APIPasscodeHash,
+		Secret:        cfg.APISessionSecret,
+		MachineToken:  cfg.APIMachineToken,
+		TrustProxy:    cfg.APITrustProxy,
+		State:         staticState{cfg},
+		PrimaryUser:   cfg.PrimaryUser,
+		PrimaryServer: cfg.IRCServer,
+		Archive:       apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, staticState{cfg}.resolve),
 	})
 	if !srv.Configured() {
 		return fmt.Errorf("no auth material configured " +
