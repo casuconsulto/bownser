@@ -31,6 +31,13 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual(
                 mw.classify(ev(text=text), "tacitus"), "ordinary", text)
 
+    def test_ai_shim_notice_line_does_not_wake(self):
+        # the notice names tacitus; the following mention line
+        # is the wake. one /ai = one wake.
+        self.assertEqual(mw.classify(ev(
+            text="/ai is deprecated — mentioning tacitus instead"),
+            "tacitus"), "ignore")
+
     def test_dm_wakes_service_and_self_do_not(self):
         self.assertEqual(mw.classify(
             ev(channel="oz", nick="oz", text="hi"), "tacitus"), "dm")

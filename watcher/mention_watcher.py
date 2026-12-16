@@ -70,6 +70,8 @@ def classify(ev, self_nick):
         return "ignore"
     channel = ev.get("channel") or ""
     text = ev.get("text") or ""
+    if text.strip() == "/ai is deprecated — mentioning tacitus instead":
+        return "ignore"  # shim notice; the mention line wakes
     if channel[:1] in ("#", "&"):
         pattern = r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(self_nick)
         return "mention" if re.search(pattern, text, re.I) else "ordinary"
