@@ -137,3 +137,63 @@ note: /bownser/status version field reports "" (ldflags stamp
 not wired into apistate) — cosmetic, unfixed. rollback =
 previous binary + restart; journal file can stay (old binary
 ignores it).
+
+## f23 granular read endpoints (built + DEPLOYED dec 16 2026
+## ~03:03 cst, oz "do the things")
+
+all GET, auth-first (401 unauthed, archive/state never touched),
+f20 general rate limit unchanged. conversation ids are opaque
+query params, never path segments — f27's final shape
+`irc:<user>:<server>:<channel>` is additive (same paths/params).
+
+- `GET /bownser/conversations` (f20, now carries `topic`)
+- `GET /bownser/channels` -> {ok, channels:[conversation...]}
+  non-dm only, same shape, sorted
+- `GET /bownser/users?conversation=<id>` ->
+  {ok, conversation, users:[{nick,modes,prefix}], count}
+  snapshot-on-request, ops-first; dm = single peer row;
+  unknown conversation 404, missing param 400
+- `GET /bownser/history?conversation=<id>&before_ts=&limit=`
+  -> {ok, conversation, messages:[archive rows raw, ascending],
+  has_more, limit, next_before_ts?} limit default 100 max 200
+  (clamped), bad limit/before_ts 400
+- `GET /bownser/search?q=&conversation=&before_ts=&limit=`
+  -> {ok, q, results:[newest first], has_more, limit,
+  next_before_ts?} limit default 50 max 100, q required <=512
+- `GET /bownser/status` -> f20 shape + version (ldflags stamp
+  now wired through daemon options — the "" cosmetic gap is
+  fixed), uptime_sec, archive_configured
+- `GET /bownser/health` -> {ok, connected, version,
+  archive:{configured, ok, count, oldest_ts, newest_ts, fts5}}
+  daemon health stays 200 when archive is down; archive state
+  reported, not conflated
+
+history/search decision: proxy the python archive service
+(127.0.0.1:8014, sqlite/fts5) instead of reading sqlite from
+go — a sqlite driver breaks the zero-dep static binary, and
+fts + ndjson tail-import freshness are already its job. config:
+BOWNSER_ARCHIVE_BASE (default http://127.0.0.1:8014) +
+ARCHIVE_TOKEN (same name as the archive service; box .env got
+it blind-copied from archive.env dec 16 — rotate both places).
+unconfigured/down archive = flat 503 {error:"archive
+unavailable"}, no upstream detail/token leaked. message rows
+pass through raw (art_lines preserved).
+
+snapshots-on-request do NOT yet replace users-dirty ingest
+shipping: kv ingest/outbox contract untouched until f24 web
+migration retires it with parity check (hardchats ui still
+lives on kv).
+
+deployed dec 16 2026 ~03:03 cst: binary from main d818924
+(static, stamp d818924, 214 go tests / 13 packages green),
+rollback bownser.bak-d1532cd-pre-f23, box source ff
+d1532cd -> d818924 via bundle, bouncer-go restarted,
+rejoined #tcpdirect, sasl + nickserv accepted, NRestarts=0.
+verified through api.casuconsulto.click/bownser/* (session
+minted on-box from BOUNCER_UI_SECRET, never printed): every
+endpoint unauthed 401 / authed 200, users count 44 with modes,
+history+search paged with cursors, unknown conversation 404,
+bad limit 400, health archive count 15329 fts5, status version
+"bownser d818924", hardchats kv outbox alive (401 unauth),
+rss ~13.7mb. rollback = previous binary + restart (ARCHIVE_TOKEN
+line in .env can stay; old binary ignores it).

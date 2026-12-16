@@ -284,6 +284,12 @@ feature numbers continue the sequence, order is build order):
   users + modes per channel, history (archive sqlite, paged),
   search, status/health. snapshots-on-request replace
   users-dirty snapshot shipping through ingest.
+  built + deployed dec 16 2026 ~03:03 cst (oz "do the things";
+  record in go/API.md): history/search proxy the python archive
+  service (no sqlite driver; zero-dep static stands), ids as
+  opaque query params so f27 shape is additive. users-dirty
+  ingest shipping retires at f24, not here — kv contract
+  untouched while hardchats ui lives on it.
 - f24 hardchats web migration: web ui becomes a client of f20-f23
   (this pulls f19 forward; f19 is superseded). kv demoted to hot
   cache or retired — a decision with evidence at build time, not
