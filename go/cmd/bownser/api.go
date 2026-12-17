@@ -15,6 +15,7 @@ import (
 	"github.com/ozmos343/bownser/go/internal/apiserver"
 	"github.com/ozmos343/bownser/go/internal/complete"
 	"github.com/ozmos343/bownser/go/internal/config"
+	"github.com/ozmos343/bownser/go/internal/statestore"
 )
 
 // `bownser api`: standalone f20 api server (dev/preview proof and
@@ -144,6 +145,7 @@ func runAPI(args []string) error {
 		SessionUser:   cfg.PasscodeAccountName(),
 		Archive:       apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, staticState{cfg}.resolve),
 		Complete:      completeSvc,
+		StateStore:    statestore.New(cfg.StateStoreDir(), cfg.DefaultAccountName()),
 	})
 	if !srv.Configured() {
 		return fmt.Errorf("no auth material configured " +

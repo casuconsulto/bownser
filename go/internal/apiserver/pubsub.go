@@ -3,7 +3,9 @@ package apiserver
 // f21 bidirectional pubsub. protocol (json text envelopes):
 //
 // server -> client:
-//   hello      {seq, status, conversations, mark_read}
+//   hello      {seq, status, conversations, mark_read, state}
+//   state      {seq, name, rev, doc, client}   state-store doc
+//                                                write (layout)
 //   event      {seq, conversation, event}        conversation event
 //   users      {seq, conversation, users}        channel-scoped
 //                                                snapshot on change
@@ -80,9 +82,42 @@ type envelope struct {
 	Reason        string            `json:"reason,omitempty"`
 	Filter        []string          `json:"filter,omitempty"`
 	User          string            `json:"user,omitempty"`
+	// state store (STATE-STORE.md): name/rev/doc/client on
+	// type=state; StateDocs carries {layout:{rev,doc}} on
+	// hello/resync (wire name "state") so a reconnecting
+	// client catches up without a separate fetch.
+	Name      string          `json:"name,omitempty"`
+	Rev       int64           `json:"rev,omitempty"`
+	Doc       json.RawMessage `json:"doc,omitempty"`
+	Client    string          `json:"client,omitempty"`
+	StateDocs *stateSnapshot  `json:"-"` // wire "state", see MarshalJSON
 	// target (f27): only this user's connections (plus machine)
 	// receive the envelope. unexported: never on the wire.
 	target string
+}
+
+// MarshalJSON resolves the wire-name collision: send_state
+// envelopes carry state:"queued"|"sent" (pre-existing), hello/
+// resync carry state:{layout:{rev,doc}} (STATE-STORE.md).
+// duplicate json tags would make encoding/json drop both, so
+// StateDocs is marshaled in here and wins when present (the
+// two never coexist on one envelope).
+func (e envelope) MarshalJSON() ([]byte, error) {
+	type wire envelope
+	data, err := json.Marshal(wire(e))
+	if err != nil || e.StateDocs == nil {
+		return data, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	state, err := json.Marshal(e.StateDocs)
+	if err != nil {
+		return nil, err
+	}
+	fields["state"] = state
+	return json.Marshal(fields)
 }
 
 type hub struct {
@@ -333,8 +368,12 @@ func (s *Server) helloEnvelopeLocked(h *hub, user string) envelope {
 	for k, v := range h.markRead[markerUser] {
 		mr[k] = v
 	}
-	return envelope{Type: "hello", Seq: h.seq, Status: &st,
+	env := envelope{Type: "hello", Seq: h.seq, Status: &st,
 		Conversations: convs, MarkRead: mr}
+	if state, ok := s.layoutStateFor(user); ok {
+		env.StateDocs = &state
+	}
+	return env
 }
 
 // replayLocked queues ring envelopes after last, or a resync
@@ -349,8 +388,8 @@ func (s *Server) replayLocked(h *hub, c *wsClientConn, last uint64) {
 	covered := last < h.seq && len(h.ring) > 0 &&
 		h.ring[0].Seq <= last+1
 	if !covered {
-		data, _ := json.Marshal(envelope{Type: "resync", Seq: h.seq,
-			Reason: "last_seq outside replay buffer"})
+		data, _ := json.Marshal(s.resyncEnvelopeLocked(h, c.user,
+			"last_seq outside replay buffer"))
 		select {
 		case c.send <- data:
 		default:
@@ -372,8 +411,8 @@ func (s *Server) replayLocked(h *hub, c *wsClientConn, last uint64) {
 		case c.send <- data:
 		default:
 			// replay overflow: resync is the honest answer
-			data, _ := json.Marshal(envelope{Type: "resync", Seq: h.seq,
-				Reason: "replay overflow"})
+			data, _ := json.Marshal(s.resyncEnvelopeLocked(h, c.user,
+				"replay overflow"))
 			select {
 			case c.send <- data:
 			default:
@@ -381,6 +420,16 @@ func (s *Server) replayLocked(h *hub, c *wsClientConn, last uint64) {
 			return
 		}
 	}
+}
+
+// resyncEnvelopeLocked: a resume gap resyncs state docs too,
+// not just conversations (STATE-STORE.md).
+func (s *Server) resyncEnvelopeLocked(h *hub, user, reason string) envelope {
+	env := envelope{Type: "resync", Seq: h.seq, Reason: reason}
+	if state, ok := s.layoutStateFor(user); ok {
+		env.StateDocs = &state
+	}
+	return env
 }
 
 func (s *Server) wsWriter(c *wsClientConn) {

@@ -40,6 +40,7 @@ import (
 	"encoding/json"
 	"github.com/ozmos343/bownser/go/internal/complete"
 	"github.com/ozmos343/bownser/go/internal/sentledger"
+	"github.com/ozmos343/bownser/go/internal/statestore"
 	"net"
 	"net/http"
 	"net/url"
@@ -153,6 +154,11 @@ type Options struct {
 	Ledger SentLedger
 	// f34 typing autocomplete; nil = /complete answers empty.
 	Complete *complete.Service
+	// state store (STATE-STORE.md): per-user typed documents,
+	// layout first; nil = /state/* 503, hello omits state.
+	StateStore *statestore.Store
+	// StateWriteLimitPerMinute per user (zero = 60).
+	StateWriteLimitPerMinute int
 	// ReplaySize bounds the resume ring (zero = 1000).
 	ReplaySize int
 	// ConnBuffer bounds per-connection outbound queue; full =
@@ -242,6 +248,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /user-state", s.authed(s.handleUserState))
 	mux.HandleFunc("GET /sent-ledger", s.authed(s.handleSentLedger))
 	mux.HandleFunc("POST /complete", s.authed(s.handleComplete))
+	mux.HandleFunc("GET /state/layout", s.authed(s.handleGetLayout))
+	mux.HandleFunc("PUT /state/layout", s.authed(s.handlePutLayout))
 	mux.HandleFunc("GET /complete/prefs", s.authed(s.handleCompletePrefs))
 	mux.HandleFunc("POST /complete/prefs", s.authed(s.handleCompletePrefs))
 	mux.HandleFunc("GET /ws", s.authed(s.handleWS))
@@ -280,7 +288,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			h.Add("Vary", "Origin")
 			if r.Method == http.MethodOptions &&
 				r.Header.Get("Access-Control-Request-Method") != "" {
-				h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 				h.Set("Access-Control-Max-Age", "86400")
 				w.WriteHeader(204)
@@ -430,38 +438,56 @@ func (s *Server) sessionUser() string {
 	return "oz"
 }
 
+// authKind is how a request authenticated. most endpoints
+// only care about the acting user; state writes additionally
+// refuse machine/mcp kinds (operator tooling is not a ui).
+type authKind int
+
+const (
+	authNone      authKind = iota
+	authSession            // passcode session (cookie/bearer/ws subprotocol)
+	authUserToken          // per-account static bearer (users file)
+	authMachine            // BOWNSER_API_TOKEN
+	authMCP                // BOWNSER_MCP_TOKEN, acts as MCPUser
+)
+
 // authedUser resolves the acting user for a request (f32):
 // passcode session (cookie, bearer, or ws subprotocol token) =
 // SessionUser; machine bearer = "machine". "" = unauthenticated.
 func (s *Server) authedUser(r *http.Request) string {
+	user, _ := s.authedIdentity(r)
+	return user
+}
+
+func (s *Server) authedIdentity(r *http.Request) (string, authKind) {
 	if c, err := r.Cookie("bouncer_session"); err == nil {
 		if user := s.verifySession(c.Value); user != "" {
-			return user
+			return user, authSession
 		}
 	}
 	auth := r.Header.Get("Authorization")
 	if strings.HasPrefix(auth, "Bearer ") {
 		presented := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
 		if user := s.verifySession(presented); user != "" {
-			return user
+			return user, authSession
 		}
 		// f27 per-user static tokens (users file api_token)
 		for user, token := range s.opts.UserTokens {
 			if token != "" &&
 				subtle.ConstantTimeCompare([]byte(presented), []byte(token)) == 1 {
-				return user
+				return user, authUserToken
 			}
 		}
 		if s.opts.MachineToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MachineToken)) == 1 {
-			return "machine"
+			return "machine", authMachine
 		}
 		// dedicated casu-mcp bouncer token acts as MCPUser
 		if s.opts.MCPToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MCPToken)) == 1 {
-			return s.mcpUser()
+			return s.mcpUser(), authMCP
 		}
-		return ""
+		return "", authNone
 	}
 	// websocket subprotocol: "bownser.bearer, <session token>"
 	for _, v := range r.Header.Values("Sec-WebSocket-Protocol") {
@@ -469,12 +495,12 @@ func (s *Server) authedUser(r *http.Request) string {
 		for i, p := range parts {
 			if strings.TrimSpace(p) == wsBearerProtocol && i+1 < len(parts) {
 				if user := s.verifySession(strings.TrimSpace(parts[i+1])); user != "" {
-					return user
+					return user, authSession
 				}
 			}
 		}
 	}
-	return ""
+	return "", authNone
 }
 
 // defaultUser: account legacy ids and defaults resolve to.

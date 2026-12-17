@@ -26,6 +26,7 @@ import (
 	"github.com/ozmos343/bownser/go/internal/outboxstore"
 	"github.com/ozmos343/bownser/go/internal/sendqueue"
 	"github.com/ozmos343/bownser/go/internal/sentledger"
+	"github.com/ozmos343/bownser/go/internal/statestore"
 )
 
 // API is the hardchats api surface the daemon uses. the real
@@ -291,6 +292,7 @@ func New(opts Options) *Daemon {
 		KnownUsers:    d.knownUsers(),
 		Ledger:        d.ledger,
 		Complete:      d.completeSvc,
+		StateStore:    d.openStateStore(cfg),
 		Logf:          logf,
 	})
 	d.buildSessions(accounts, rootAccount.Name, rootServer.Name)
@@ -671,4 +673,14 @@ func (d *Daemon) initArchive() {
 			Logf:              d.logf,
 		})
 	}
+}
+
+// openStateStore builds the state store (STATE-STORE.md):
+// documents under <LogDir>/state/<user>/layout.json unless
+// BOWNSER_STATE_DIR overrides. lazy on disk — nothing is
+// created until the first accepted write.
+func (d *Daemon) openStateStore(cfg config.Config) *statestore.Store {
+	store := statestore.New(cfg.StateStoreDir(), cfg.DefaultAccountName())
+	store.Logf = d.logf
+	return store
 }

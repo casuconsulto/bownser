@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -135,6 +136,11 @@ type Config struct {
 	// "off" disables (logged loudly; sends still work).
 	LedgerDir      string // BOWNSER_LEDGER_DIR
 	LedgerMaxBytes int    // BOWNSER_LEDGER_MAX_BYTES, default 8MiB
+
+	// state store (STATE-STORE.md): per-user typed documents
+	// (layout first) as atomic json files. empty =
+	// <LogDir>/state.
+	StateDir string // BOWNSER_STATE_DIR
 
 	ArchiveToDrive          bool
 	ArchiveFlushIntervalSec int
@@ -371,6 +377,7 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		Users:          users,
 		UsersLoadErr:   usersLoadErr,
 		LedgerDir:      getOr("BOWNSER_LEDGER_DIR", ""),
+		StateDir:       getOr("BOWNSER_STATE_DIR", ""),
 		LedgerMaxBytes: ParseInt(get("BOWNSER_LEDGER_MAX_BYTES"), 8<<20),
 
 		ArchiveToDrive:          ParseBool(get("ARCHIVE_TO_DRIVE"), false),
@@ -379,4 +386,17 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		DriveFolderID:           getOr("DRIVE_FOLDER_ID", ""),
 		GoogleServiceAccountKey: getOr("GOOGLE_SERVICE_ACCOUNT_KEY", ""),
 	}
+}
+
+// StateStoreDir is the state-store root: BOWNSER_STATE_DIR, else
+// <LogDir>/state (documents at state/<user>/layout.json).
+func (c Config) StateStoreDir() string {
+	if c.StateDir != "" {
+		return c.StateDir
+	}
+	logDir := c.LogDir
+	if logDir == "" {
+		logDir = "logs"
+	}
+	return filepath.Join(logDir, "state")
 }
