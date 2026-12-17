@@ -171,6 +171,15 @@ func ClassifyBurst(lines []string) (bool, string, float64) {
 	for _, line := range lines {
 		clean := strings.TrimSpace(StripIRC(line))
 		if clean == "" {
+			// background-colored spaces are ink (oz dec 16
+			// 22:50 cst orange bars): stripped empty but
+			// color codes present -- count them, not empty.
+			if countColorCodes(line) > 0 &&
+				strings.TrimSpace(line) != "" {
+				colorCount += countColorCodes(line)
+				artLineCount++
+				continue
+			}
 			emptyLines++
 			continue
 		}

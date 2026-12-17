@@ -242,3 +242,17 @@ func TestCompositeArtNegatives(t *testing.T) {
 		t.Fatalf("links ClassifyBurst = %v %q", isArt, reason)
 	}
 }
+
+// oz dec 16 22:50 cst: orange bg-colored-space bars
+// stripped to empty, classified all_empty, raw expanded.
+func TestClassifyBurstBgColoredSpaces(t *testing.T) {
+	lines := []string{
+		"\x0307,07    \x0f", " \x0307,07        \x0f",
+		"  \x0307,07            \x0f", "   \x0307,07        \x0f",
+		"    \x0307,07    \x0f", "     \x0307,07  \x0f",
+	}
+	isArt, reason, _ := ClassifyBurst(lines)
+	if !isArt {
+		t.Fatalf("ClassifyBurst = %v %q, want art", isArt, reason)
+	}
+}
