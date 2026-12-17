@@ -124,8 +124,11 @@ class State:
         """buffer context + counters for an accepted event."""
         channel = ev.get("channel") or ev.get("nick") or "?"
         buf = self.data["context"].setdefault(channel, [])
-        buf.append({"nick": ev.get("nick"), "text": ev.get("text"),
-                    "ts": ev.get("ts"), "type": ev.get("type")})
+        entry = {"nick": ev.get("nick"), "text": ev.get("text"),
+                 "ts": ev.get("ts"), "type": ev.get("type")}
+        if ev.get("art_lines"):
+            entry["art_lines"] = ev["art_lines"]
+        buf.append(entry)
         del buf[:-CONTEXT_PER_CONV]
         if kind in self.data["counters"]:
             self.data["counters"][kind] += 1
@@ -140,10 +143,50 @@ class State:
 
 # --- wake payload -----------------------------------------------------
 
+ANSI_ESCAPE_RE = re.compile(
+    r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|"
+    r"[\x02\x0f\x16\x1d\x1f]|\x03\d{0,2}(?:,\d{1,2})?")
+ART_PAYLOAD_MAX_LINES = 40
+ART_PAYLOAD_MAX_CHARS = 8000
+
+
+def strip_ansi(line):
+    """glyphs only: ansi/mirc control codes out, art text kept."""
+    return ANSI_ESCAPE_RE.sub("", line or "")
+
+
+def art_block_lines(ev):
+    """render a burst summary event's art_lines for the payload.
+
+    the daemon collapses art bursts into a summary event whose
+    text is '[ansi art block: N lines from nick]' and carries
+    the verbatim lines in art_lines; without this the wake
+    worker sees the summary and none of the art (dec 16 2026).
+    """
+    art = ev.get("art_lines") or []
+    if not art:
+        return []
+    out = ["art block (%d lines, ansi color codes stripped, "
+           "glyphs verbatim):" % len(art)]
+    total = 0
+    for line in art[:ART_PAYLOAD_MAX_LINES]:
+        clean = strip_ansi(line)
+        total += len(clean) + 1
+        if total > ART_PAYLOAD_MAX_CHARS:
+            out.append("  [truncated in payload]")
+            break
+        out.append("  " + clean)
+    if len(art) > ART_PAYLOAD_MAX_LINES:
+        out.append("  [%d more lines not shown]" %
+                   (len(art) - ART_PAYLOAD_MAX_LINES))
+    return out
+
+
 def wake_text(wake, context):
     ev = wake["event"]
     channel = ev.get("channel") or ev.get("nick")
     reply_target = channel
+    is_dm = channel[:1] not in ("#", "&")
     lines = [
         "irc %s for tacitus — reply as tacitus." % wake["kind"],
         "",
@@ -152,6 +195,18 @@ def wake_text(wake, context):
         "channel_or_peer: %s" % channel,
         "from: %s" % ev.get("nick"),
         "text: %s" % ev.get("text"),
+    ]
+    if is_dm:
+        # a dm peer nick can look like a placeholder ('[0]' is
+        # tcpbot's literal nick); say so, or the worker/handler
+        # distrusts the target and replies elsewhere (dec 16).
+        lines.append(
+            "dm peer nick (literal, exact reply target): %s — "
+            "bracket/digit nicks are real nicks here, not "
+            "placeholders; reply to this nick, not to oz or "
+            "anyone else." % channel)
+    lines += art_block_lines(ev)
+    lines += [
         "",
         "recent context in that conversation (oldest first, "
         "buffered by the watcher; ordinary traffic never wakes "
@@ -160,6 +215,7 @@ def wake_text(wake, context):
     if context:
         for c in context[-10:]:
             lines.append("  <%s> %s" % (c.get("nick"), c.get("text")))
+            lines += ["    " + l for l in art_block_lines(c)]
     else:
         lines.append("  (none buffered)")
     lines += [

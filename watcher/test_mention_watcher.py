@@ -96,6 +96,29 @@ class WakeTextTest(unittest.TestCase):
         self.assertIn("needs", text)
         self.assertIn("do not send anything yourself", text)
 
+    def test_dm_bracket_nick_is_literal_reply_target(self):
+        # '[0]' is tcpbot's literal nick; dec 16 2026 the worker
+        # read it as a placeholder and the handler replied to oz.
+        wake = {"kind": "dm",
+                "conversation": "irc:tacitus:ircd.chat:[0]",
+                "event": ev(channel="[0]", nick="[0]", text="hi")}
+        text = mw.wake_text(wake, [])
+        self.assertIn("dm peer nick (literal, exact reply target): [0]",
+                      text)
+        self.assertIn('"channel": "[0]"', text)
+
+    def test_art_lines_reach_payload_glyphs_kept_codes_stripped(self):
+        event = ev(channel="[0]", nick="[0]",
+                   text="[ansi art block: 2 lines from [0]]")
+        event["art_lines"] = ["\x1b[31m███\x1b[0m", "\x0304▒▒▒"]
+        wake = {"kind": "dm",
+                "conversation": "irc:tacitus:ircd.chat:[0]",
+                "event": event}
+        text = mw.wake_text(wake, [])
+        self.assertIn("███", text)
+        self.assertIn("▒▒▒", text)
+        self.assertNotIn("\x1b", text)
+
 
 class FrameTest(unittest.TestCase):
     def test_server_frame_roundtrip_unmasked(self):
