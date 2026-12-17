@@ -610,10 +610,13 @@ rest surface (all json, `ok` field; conversation ids
 - `POST /join|/part {conversation, reason?}` persists channel set
 - `POST /user-state {user, enabled}` kill switch, oz/machine only
 - `GET /sent-ledger?user=&channel=&text=` hash-chained send proof
+- `GET|PUT /state/layout` central layout doc (STATE-STORE.md;
+  section below)
 
 ws surface: `GET /ws` (wss via api host), json envelopes, seq
 monotonic per daemon run, `?last_seq=N` resume (gap -> resync).
-server: hello{seq,status,conversations,mark_read,user}, event,
+server: hello{seq,status,conversations,mark_read,user,
+state:{layout:{rev,doc}}}, state{name,rev,doc,client}, event,
 users, status, conversations, mark_read, send_state, resync,
 subscribed, ack, error, pong. client: subscribe{conversations},
 message{client_id,conversation,text,kind?},
@@ -781,3 +784,70 @@ contract; no daemon change needed for read/send/ws parity.
   trained on real corpus, corpus has not moved; exact oz-run
   steps + ranked options in go/tools/complete-lora/README.md.
   cloud training remains oz-decision stop gate, not needed.
+
+## state store: layout document (built + DEPLOYED dec 16 2026, oz go)
+
+spec go/STATE-STORE.md; schema + render fixtures in
+go/state/ (layout.v1.schema.json, fixtures/layout/*.json —
+pinned/regular/nav exact sequences, both clients test
+against them). daemon step 1 of the sequencing; la.irc and
+hardchats clients not built yet, nothing visible changed.
+
+- `GET /state/layout` -> `{ok, rev, doc}`; never written =
+  `rev:0, doc:null`. own-user doc; read-only view (`?user=`)
+  returns the *viewing* user's layout. machine token may
+  read any user (`?user=`), mcp token reads as its user.
+- `PUT /state/layout {base_rev, doc, client}` -> `{ok, rev}`;
+  stale `base_rev` -> `409 {ok:false, rev, doc}` (server doc
+  included, re-render from it, no merge); schema/model
+  violation -> `422 {ok:false, error}` naming the rule
+  (duplicate home, wrong-tree entry, group pinned+in-order,
+  bucket missing/foreign, caps doc 64KiB / 100 groups /
+  1000 entry ids / group name 64). legacy
+  `irc:<server>:<target>` ids normalize to the default
+  account on write. unknown fields preserved. `client` is a
+  required short self-label (`la.irc`, `hardchats-web`),
+  recorded + echoed, not an identity. machine/mcp writes
+  403 (operator tooling is not a ui; deck gets its own
+  scoped token acting as oz, not the mcp token). writes
+  60/min/user own bucket, cors PUT allowed.
+- model: v1 doc, two trees (rooms/dms) that never interleave,
+  type_order swaps blocks wholesale, pinned partitioned by
+  type, typed flat groups (`g-` opaque ids, unique across
+  trees, empty groups persist), derived `$rooms`/`$dms`
+  buckets in order, bucket list = internal order with
+  unlisted derived members appending in daemon order,
+  unknown ids kept. collapsed/selected/scroll stay
+  per-client. render algorithm + alt+up/down nav order in
+  STATE-STORE.md; reference implementation
+  internal/statestore.Render.
+- ws: accepted write fans out to the owner's sockets
+  `{type:"state", name:"layout", rev, doc, client, seq}`
+  (admin mirror does not include state; originating client
+  ignores its own rev echo). `hello` and resume-gap
+  `resync` carry `state:{layout:{rev,doc}}`. note the wire
+  name collision kept for compat: send_state envelopes carry
+  `state:"queued"|"sent"`, hello/resync carry the object —
+  switch on envelope type.
+- storage: `logs/state/<user>/layout.json` on ec2
+  (`<LOG_DIR>/state`, `BOWNSER_STATE_DIR` override), atomic
+  rename + fsync, 0600, rev+client+updated_at in the file.
+  corrupt file = 500 + log, never silently reset. sqlite
+  `state_docs` table is the named future shape, same api.
+- deployed: daemon dc1e16f on ec2 (dc4f8f3 statestore +
+  fixtures, dc1e16f api/ws wiring; go test ./... 16 packages
+  green), brain restarts only, holder pid 1198027 unchanged,
+  irc presence never dropped, no irc messages sent. rollback
+  bownser.bak-eab4187-pre-statestore (+ .env/users/units
+  backups beside it); rollback = restore binary + restart
+  brain (state files are additive, old binary ignores them).
+  verified live: public unauthed GET/PUT 401; mcp GET rev0
+  doc null + PUT 403; tacitus PUT invalid 422, stale 409,
+  valid rev1, GET doc round-trip, file 0600 — test doc then
+  removed and brain restarted, both users back to rev0
+  doc null (first real write is a client's). status version
+  dc1e16f, oz+tacitus connected, NRestarts=0. machine token
+  is not configured on ec2, so machine read/write-refusal is
+  contract-test proof only.
+- oz eyeball owed: none for the daemon step (invisible);
+  the deck client build is the next surface.

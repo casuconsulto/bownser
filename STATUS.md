@@ -1,8 +1,13 @@
 # bownser status
 
-updated dec 16 2026 ~13:50 cst (vercel-exit: ec2 move + casu-mcp bouncer).
+updated dec 16 2026 ~21:25 cst (state store layout deployed).
 
-- live: go daemon 3a8e832 on ec2 since dec 16 ~13:42 cst
+- live: go daemon dc1e16f on ec2 (brain restarts only,
+  holder pid 1198027 since dec 16 ~17:27 cst; state store
+  GET/PUT /state/layout + ws fan-out, both users rev0 —
+  first write is a client's; detail go/API.md). previously
+  eab4187 predicate search, aa14a3f f34 slice 2.
+- earlier: go daemon 3a8e832 on ec2 since dec 16 ~13:42 cst
   (`bouncer-go`, user ubuntu, loopback 127.0.0.1:8031 behind
   api-host caddy; cloudzy daemon inactive), casu-mcp bouncer_*
   on api.casuconsulto.click/bownser (dedicated mcp token acts

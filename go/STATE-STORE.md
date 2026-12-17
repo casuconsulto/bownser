@@ -1,7 +1,9 @@
 # irc state store — central layout/prefs for la.irc + hardchats
 
-status: spec, not built. clients: la.irc (casu-deck) and
-hardchats web. store owner: bownser daemon.
+status: daemon step built + deployed dec 16 2026 (dc1e16f,
+go/API.md state store section); la.irc + hardchats clients
+not built yet. clients: la.irc (casu-deck) and hardchats
+web. store owner: bownser daemon.
 
 ## purpose
 
@@ -47,7 +49,7 @@ two type blocks, never interleaved rows.
       {"kind": "entry", "id": "irc:oz:ircd.chat:#tcpdirect"},
       {"kind": "group", "id": "g-01j..."}
     ],
-    "order": ["g-01j...", "$rooms"],
+    "order": ["$rooms"],
     "groups": {
       "g-01j...": {
         "name": "projects",
