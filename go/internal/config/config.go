@@ -64,6 +64,14 @@ type Config struct {
 	// hardchats /api/bouncer/* onto this api.
 	APIMCPToken   string // BOWNSER_MCP_TOKEN
 	APITrustProxy bool   // BOWNSER_API_TRUST_PROXY
+	// passkey login (dec 17 2026): credential registry beside the
+	// users file by default (PasskeyRegistryPath); "off" disables
+	// passkey login, passcode unaffected. rp id / origin default
+	// to the hardchats page host in apiserver; env overrides are
+	// for dev only (changing rp id orphans enrolled keys).
+	PasskeyFile   string // BOWNSER_PASSKEY_FILE
+	PasskeyRPID   string // BOWNSER_PASSKEY_RP_ID
+	PasskeyOrigin string // BOWNSER_PASSKEY_ORIGIN
 
 	// kv transport kill switches (dec 16 2026 vercel-exit).
 	// zero value = enabled (legacy parity, tests build Config{}
@@ -349,6 +357,9 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		APIMachineToken:  getOr("BOWNSER_API_TOKEN", ""),
 		APIMCPToken:      getOr("BOWNSER_MCP_TOKEN", ""),
 		APITrustProxy:    ParseBool(get("BOWNSER_API_TRUST_PROXY"), false),
+		PasskeyFile:      getOr("BOWNSER_PASSKEY_FILE", ""),
+		PasskeyRPID:      getOr("BOWNSER_PASSKEY_RP_ID", ""),
+		PasskeyOrigin:    getOr("BOWNSER_PASSKEY_ORIGIN", ""),
 		KVOutboxDisabled: !parseOnOff(get("BOWNSER_KV_OUTBOX")),
 		KVIngestDisabled: !parseOnOff(get("BOWNSER_KV_INGEST")),
 
@@ -399,4 +410,25 @@ func (c Config) StateStoreDir() string {
 		logDir = "logs"
 	}
 	return filepath.Join(logDir, "state")
+}
+
+// PasskeyRegistryPath is where enrolled passkey public keys live:
+// BOWNSER_PASSKEY_FILE, else passkeys.json beside the users file
+// (account state), else <LogDir>/passkeys.json. "off" = passkey
+// login disabled (endpoints 503, passcode unaffected).
+func (c Config) PasskeyRegistryPath() string {
+	if c.PasskeyFile == "off" {
+		return ""
+	}
+	if c.PasskeyFile != "" {
+		return c.PasskeyFile
+	}
+	if c.UsersFile != "" {
+		return filepath.Join(filepath.Dir(c.UsersFile), "passkeys.json")
+	}
+	logDir := c.LogDir
+	if logDir == "" {
+		logDir = "logs"
+	}
+	return filepath.Join(logDir, "passkeys.json")
 }

@@ -180,6 +180,15 @@ type Options struct {
 	// (f32 per-user control shape; f27 maps tokens to users).
 	// zero = "oz". machine bearer acts as "machine".
 	SessionUser string
+	// passkey login (passkey.go): PasskeyFile is the credential
+	// registry path (beside the users file); empty = passkey
+	// endpoints 503, passcode unaffected. PasskeyRPID /
+	// PasskeyOrigin default to the hardchats page host (see
+	// webauthn.go for why rp_id is the page host, not the api
+	// host); overrides exist for dev only.
+	PasskeyFile   string
+	PasskeyRPID   string
+	PasskeyOrigin string
 	Logf        func(format string, args ...any)
 	Now         func() time.Time // tests
 }
@@ -187,6 +196,7 @@ type Options struct {
 type Server struct {
 	opts      Options
 	secret    string
+	passkeys  *passkeyStore // nil = passkey login not configured
 	limiter   *limiter
 	http      *http.Server
 	mu        sync.Mutex // hub (pubsub.go)
@@ -211,7 +221,11 @@ func New(opts Options) *Server {
 	if secret == "" {
 		secret = opts.PasscodeHash
 	}
-	return &Server{opts: opts, secret: secret, limiter: newLimiter(opts.Now), startedAt: opts.Now()}
+	srv := &Server{opts: opts, secret: secret, limiter: newLimiter(opts.Now), startedAt: opts.Now()}
+	if opts.PasskeyFile != "" {
+		srv.passkeys = newPasskeyStore(opts.PasskeyFile, opts.Now, opts.Logf)
+	}
+	return srv
 }
 
 // SetKnownUsers refreshes the publish fan-out user list (f27:
@@ -233,6 +247,13 @@ func (s *Server) Configured() bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /auth", s.handleAuth)
+	// passkey alternative (passkey.go): options + assertion are
+	// unauthenticated by design (they ARE the login); enroll is
+	// gated inside the handlers by session/passcode.
+	mux.HandleFunc("POST /auth/passkey/options", s.handlePasskeyOptions)
+	mux.HandleFunc("POST /auth/passkey", s.handlePasskeyLogin)
+	mux.HandleFunc("POST /auth/passkey/enroll/options", s.handlePasskeyEnrollOptions)
+	mux.HandleFunc("POST /auth/passkey/enroll", s.handlePasskeyEnroll)
 	mux.HandleFunc("GET /health", s.authed(s.handleHealth))
 	mux.HandleFunc("GET /status", s.authed(s.handleStatus))
 	mux.HandleFunc("GET /conversations", s.authed(s.handleConversations))
@@ -677,8 +698,15 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
+	s.issueSession(w, r, s.sessionUser())
+}
+
+// issueSession mints the session response shared by passcode and
+// passkey login: same token shape, same cookie, same body. the
+// two login paths differ only in how the user proved themselves.
+func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user string) {
 	exp := s.opts.Now().Add(s.opts.SessionTTL)
-	token := s.signSession(exp)
+	token := s.signSessionFor(user, exp)
 	secure := ""
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		secure = "; Secure"
@@ -913,7 +941,7 @@ func (s *Server) rateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := s.clientIP(r)
 		limit, key := s.opts.GeneralLimitPerMinute, "g:"+ip
-		if r.URL.Path == "/auth" {
+		if r.URL.Path == "/auth" || strings.HasPrefix(r.URL.Path, "/auth/") {
 			limit, key = s.opts.AuthLimitPerMinute, "a:"+ip
 		}
 		if r.URL.Path == "/complete" {

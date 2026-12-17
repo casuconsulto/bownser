@@ -146,6 +146,9 @@ func runAPI(args []string) error {
 		Archive:       apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, staticState{cfg}.resolve),
 		Complete:      completeSvc,
 		StateStore:    statestore.New(cfg.StateStoreDir(), cfg.DefaultAccountName()),
+		PasskeyFile:   cfg.PasskeyRegistryPath(),
+		PasskeyRPID:   cfg.PasskeyRPID,
+		PasskeyOrigin: cfg.PasskeyOrigin,
 	})
 	if !srv.Configured() {
 		return fmt.Errorf("no auth material configured " +

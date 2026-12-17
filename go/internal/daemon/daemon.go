@@ -293,6 +293,9 @@ func New(opts Options) *Daemon {
 		Ledger:        d.ledger,
 		Complete:      d.completeSvc,
 		StateStore:    d.openStateStore(cfg),
+		PasskeyFile:   cfg.PasskeyRegistryPath(),
+		PasskeyRPID:   cfg.PasskeyRPID,
+		PasskeyOrigin: cfg.PasskeyOrigin,
 		Logf:          logf,
 	})
 	d.buildSessions(accounts, rootAccount.Name, rootServer.Name)
