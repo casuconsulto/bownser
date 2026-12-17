@@ -45,6 +45,19 @@ import urllib.request
 ORIGIN = "bownser-mention"
 SERVICE_NICKS = {"nickserv", "chanserv", "memoserv", "operserv",
                  "hostserv", "botserv", "global", "statserv"}
+# bot nicks whose dm output can be an answer to tacitus's own
+# command. '[0]' is tcpbot. only these are ever suppressed, and
+# only right after tacitus himself sent in that dm (below).
+BOT_NICKS = {"[0]"}
+# self-test window: bot dm output arriving within this many
+# seconds after tacitus's own send in the same dm is treated as
+# the answer to his command/test and does not wake. narrow on
+# purpose (dec 17 2026: :music replies landed same-second; the
+# output stays in dm history for the testing session to read,
+# only the wake is noise). tradeoff: oz-directed bot output
+# landing inside the window after a tacitus test send is also
+# suppressed; outside it, it wakes as before.
+SELF_TEST_WINDOW_SECS = 120
 STALE_WAKE_SECS = 3600
 SEEN_CAP = 2000
 CONTEXT_PER_CONV = 12
@@ -81,6 +94,24 @@ def classify(ev, self_nick):
     return "dm"
 
 
+def is_self_test_output(ev, self_sent_ts):
+    """bot dm output answering tacitus's own recent send?
+
+    true only when the sender is a known bot nick and tacitus
+    sent in that same dm within SELF_TEST_WINDOW_SECS before
+    this event. human dms, bot output with no preceding tacitus
+    send (oz-directed art via [0]), and channel mentions are
+    never suppressed by this."""
+    nick = (ev.get("nick") or "").lower()
+    channel = ev.get("channel") or ""
+    if nick not in BOT_NICKS or channel[:1] in ("#", "&"):
+        return False
+    if not self_sent_ts:
+        return False
+    delta = float(ev.get("ts") or 0) - float(self_sent_ts)
+    return 0 <= delta <= SELF_TEST_WINDOW_SECS
+
+
 # --- state ------------------------------------------------------------
 
 class State:
@@ -88,10 +119,11 @@ class State:
         self.path = path
         self.data = {
             "initialized": False, "last_seq": 0, "seen": [],
-            "pending": [], "context": {},
+            "pending": [], "context": {}, "self_dm_sent": {},
             "counters": {"ordinary": 0, "mention": 0, "dm": 0,
                          "wakes_submitted": 0, "deduped": 0,
-                         "stale_skipped": 0, "seeded": 0},
+                         "stale_skipped": 0, "seeded": 0,
+                         "self_test_suppressed": 0},
             "last_submit_at": 0,
         }
         try:
@@ -101,6 +133,9 @@ class State:
                 self.data.update(loaded)
         except (OSError, ValueError):
             pass
+        # keys added after a state file already exists
+        self.data.setdefault("self_dm_sent", {})
+        self.data["counters"].setdefault("self_test_suppressed", 0)
         self._seen = set(self.data["seen"])
 
     def save(self):
@@ -504,10 +539,32 @@ class Watcher:
     def intake(self, ev, conversation, seeding=False):
         if not self.state.mark_seen(ev.get("id")):
             return "deduped"
+        # tacitus's own dm sends (echo events): remember when, so
+        # bot output answering his command/test doesn't wake him.
+        # the send + the bot's answer both stay in dm history and
+        # in the context buffer; only the wake is suppressed.
+        channel = ev.get("channel") or ""
+        if channel.lower() == self.self_nick.lower():
+            channel = ev.get("target") or ""
+        if (ev.get("echo") or
+                (ev.get("nick") or "").lower() == self.self_nick.lower()) \
+                and channel and channel[:1] not in ("#", "&"):
+            self.state.data["self_dm_sent"][channel.lower()] = \
+                float(ev.get("ts") or 0)
+            self.state.record(ev, "self")
+            return "ignore"
         kind = classify(ev, self.self_nick)
         if kind == "ignore":
             return kind
         self.state.record(ev, kind)
+        if kind == "dm" and is_self_test_output(
+                ev, self.state.data["self_dm_sent"].get(
+                    (ev.get("nick") or "").lower())):
+            self.state.data["counters"]["self_test_suppressed"] += 1
+            log("self-test bot output suppressed (no wake): %s <%s> %s" %
+                (conversation, ev.get("nick"),
+                 (ev.get("text") or "")[:120]))
+            return "suppressed"
         if kind in ("mention", "dm"):
             age = time.time() - float(ev.get("ts") or 0)
             if seeding:

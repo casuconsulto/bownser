@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -118,6 +119,75 @@ class WakeTextTest(unittest.TestCase):
         self.assertIn("███", text)
         self.assertIn("▒▒▒", text)
         self.assertNotIn("\x1b", text)
+
+
+class SelfTestSuppressionTest(unittest.TestCase):
+    # dec 17 2026: tacitus tested :music.np/:music.search in dm
+    # with [0]; tcpbot's replies woke tacitus 4x. bot output
+    # answering tacitus's own recent dm send must not wake; the
+    # output stays in history/context for the testing session.
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.watcher = mw.Watcher.__new__(mw.Watcher)
+        self.watcher.self_nick = "tacitus"
+        self.watcher.state = mw.State(
+            os.path.join(self.dir, "state.json"))
+        self.conv = "irc:tacitus:ircd.chat:[0]"
+        self.now = time.time()
+
+    def test_self_test_loop_suppressed_but_buffered(self):
+        w = self.watcher
+        w.intake(ev(eid="s1", channel="[0]", nick="tacitus",
+                    text=":music.np", ts=self.now, echo=True), self.conv)
+        kind = w.intake(ev(eid="b1", channel="[0]", nick="[0]",
+                           text="now playing: x", ts=self.now + 1), self.conv)
+        self.assertEqual(kind, "suppressed")
+        self.assertEqual(w.state.data["pending"], [])
+        self.assertEqual(
+            w.state.data["counters"]["self_test_suppressed"], 1)
+        ctx = [c["text"] for c in w.state.context_for("[0]")]
+        self.assertEqual(ctx, [":music.np", "now playing: x"])
+
+    def test_oz_directed_bot_art_still_wakes(self):
+        # no preceding tacitus send in the dm: [0] art wakes
+        w = self.watcher
+        kind = w.intake(ev(eid="b1", channel="[0]", nick="[0]",
+                           text="[ansi art block: 8 lines from [0]]",
+                           ts=self.now), self.conv)
+        self.assertEqual(kind, "dm")
+        self.assertEqual(len(w.state.data["pending"]), 1)
+
+    def test_bot_output_outside_window_wakes(self):
+        w = self.watcher
+        w.intake(ev(eid="s1", channel="[0]", nick="tacitus",
+                    text=":music.np", ts=self.now, echo=True), self.conv)
+        kind = w.intake(ev(eid="b1", channel="[0]", nick="[0]",
+                           text="late output",
+                           ts=self.now + mw.SELF_TEST_WINDOW_SECS + 1),
+                        self.conv)
+        self.assertEqual(kind, "dm")
+        self.assertEqual(len(w.state.data["pending"]), 1)
+
+    def test_human_dm_still_wakes_after_self_send(self):
+        w = self.watcher
+        w.intake(ev(eid="s1", channel="oz", nick="tacitus",
+                    text="hi oz", ts=self.now, echo=True),
+                 "irc:tacitus:ircd.chat:oz")
+        kind = w.intake(ev(eid="h1", channel="oz", nick="oz",
+                           text="hi tacitus", ts=self.now + 5),
+                        "irc:tacitus:ircd.chat:oz")
+        self.assertEqual(kind, "dm")
+        self.assertEqual(len(w.state.data["pending"]), 1)
+
+    def test_channel_mention_from_bot_still_wakes(self):
+        w = self.watcher
+        w.intake(ev(eid="s1", channel="[0]", nick="tacitus",
+                    text=":music.np", ts=self.now, echo=True), self.conv)
+        kind = w.intake(ev(eid="m1", channel="#tcpdirect", nick="[0]",
+                           text="tacitus: queue listing", ts=self.now + 1),
+                        "irc:tacitus:ircd.chat:#tcpdirect")
+        self.assertEqual(kind, "mention")
+        self.assertEqual(len(w.state.data["pending"]), 1)
 
 
 class FrameTest(unittest.TestCase):
