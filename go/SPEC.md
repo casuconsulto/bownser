@@ -612,12 +612,81 @@ multiple users in bownser is the general shape, tacitus is user two.
     oz eyeball on phone + desktop is the acceptance gate for
     feel (tab, ghost rendering, accept chip).
 
+- f35 tcpbot-on-bownser (oz, dec 16 2026 21:16 cst): tcpbot
+  ([0], ruby/cinch, separate animal per non-goals — this feature
+  does not merge it into bownser, it makes it a client) uses
+  bownser as source of truth for messages instead of holding its
+  own irc connection; tcpbot concerns itself with bot work only.
+  oz's second half: tcpbot should never go offline, and deploys
+  must use its existing hot reload (file watcher + sighup +
+  :plug.reload) instead of restart — restart only when the
+  mechanism cannot cover the change (gemfile/gems, entrypoint,
+  env/systemd, wedged process), reason named. standing deploy
+  rule recorded tcpbot docs/HOT_RELOAD_AND_OPERATIONS.md +
+  cloud-box STATUS.md.
+  - identity: tcpbot is a third bownser user, not a subscriber
+    to oz/tacitus feed. argued: own nick [0] presence, own
+    sent-ledger provenance (f33 — every bot line attributable),
+    own kill switch (f29 shape), own flood caps, strict_nick
+    child-user semantics, archive namespace. subscribing to
+    oz's feed would send as oz (provenance poison, impersonation
+    shape f33 exists to prevent) and couple bot uptime to oz
+    session. user key: tcpbot (nick [0]); conversation ids
+    irc:tcpbot:ircd.chat:<channel>.
+  - inbound: pubsub ws (f21) as tcpbot user, bearer token file
+    0600 outside git, ?last_seq resume + persisted watermark,
+    dedupe by event id (bounded), gap -> /recent resync.
+    normalized event to plugins: nick, conversation, text,
+    kind, ts, id, own flag. own echoes suppressed from command
+    dispatch (echo-loop guard; art output must not retrigger).
+  - outbound: POST /send (f27) client_id dedupe, local pacing
+    queue under per-user caps (60/min, 700ms line pacing).
+    art bursts are the stress case: multi-line sends chunk
+    through the queue, never burst the api; hardchats collapse
+    is downstream and desired. flood-cap 429 = backoff, drop
+    oldest non-command output, never block inbound.
+  - never-offline: holder keeps irc socket through brain
+    restarts (holder/brain dec 16) and through tcpbot
+    restarts/reloads — presence never flaps for bot deploys.
+    tcpbot down: events buffer in bownser (ring + archive);
+    on reconnect replay with dedupe. stale-command policy:
+    commands older than cutoff (default 120s, config) are not
+    executed on replay — logged, optionally one summary line;
+    hour-old :art.play must not fire blind. non-command
+    context (loggr/markov) may ingest replay flagged stale.
+  - transport abstraction in tcpbot: direct-cinch vs bownser
+    behind TCPBOT_TRANSPORT=direct|shadow|bownser, default
+    direct until cutover. shadow: subscribe + log normalized
+    events + would-dispatch, never send/dispatch; compare vs
+    direct log. cinch layer retired only after cutover proves;
+    rollback = flag back to direct (bot rejoins itself, brief
+    presence flap accepted only on rollback).
+  - presence/names/topic/archive/search: from bownser state +
+    f23 reads, not cinch. plugin hot reload preserved in both
+    transports (watcher reloads plugins, transport survives).
+  - credentials gate: [0] nickserv registration status to
+    verify; sasl/nickserv credential 0600 in users.json env-ref
+    shape (f27/sessions), never git/chat. if registration or
+    password is oz's act, that is the named gate before
+    cutover; shadow can run against a test user/nick first.
+  - slices: (1) transport interface + event normalization,
+    (2) bownser ws client + shadow mode, (3) tcpbot user
+    provisioning + shadow live compare, (4) outbound send path
+    + pacing, (5) cutover proof dm/#hardchats-test then
+    #tcpdirect, direct transport flag-retained rollback,
+    (6) cinch retirement decision after soak.
+  - risks: pubsub latency vs direct (measure in shadow),
+    echo loops, art pacing, plugin assumptions on cinch
+    message objects (m.reply/m.user/m.channel surface must be
+    emulated by normalized event adapter), ai/harness paths
+    unchanged.
+
 non-goals: reimplementing lightspeed; a public/multi-user service
 (general-purpose shape; dec 14 amendment: two-operator reality,
 oz + tacitus per phase 4, still no public signup); replacing the
 web ui in phase 1 (phase 1.5 migrates its transport, not its
-design); federation in phase 3's first slice; touching tcpbot
-(ruby, separate animal).
+design); federation in phase 3's first slice; absorbing tcpbot
+(ruby, separate animal; f35 makes it a client, not a merger).
 
 ## build order
 
