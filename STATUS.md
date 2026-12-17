@@ -1,8 +1,11 @@
 # bownser status
 
-updated dec 16 2026 ~21:25 cst (state store layout deployed).
+updated dec 17 2026 ~17:25 cst (passkey login deployed, brain-only).
 
-- live: go daemon dc1e16f on ec2 (brain restarts only,
+- live: go daemon 56bfd25 on ec2 (passkey login alternative,
+  rp hardchats.casuconsulto.click, registry passkeys.json beside
+  users.json, nobody enrolled yet — oz enrollment owed; detail
+  go/API.md passkey section). previously dc1e16f (brain restarts only,
   holder pid 1198027 since dec 16 ~17:27 cst; state store
   GET/PUT /state/layout + ws fan-out, both users rev0 —
   first write is a client's; detail go/API.md). previously

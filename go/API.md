@@ -851,3 +851,48 @@ hardchats clients not built yet, nothing visible changed.
   contract-test proof only.
 - oz eyeball owed: none for the daemon step (invisible);
   the deck client build is the next surface.
+
+## passkey login (built + DEPLOYED dec 17 2026, oz "passkey everywhere")
+
+webauthn alternative to the passcode minting the SAME session
+(issueSession: same token shape, cookie, body). passcode stays
+fallback + enrollment bootstrap. verifier adapted from
+local-agent/webauthn.go (hand-rolled stdlib, checks unweakened:
+clientData type/challenge/origin exact, rpIdHash, UP+UV,
+signCount clone refusal; ES256/EdDSA/RS256; attestation none +
+packed self only, x5c refuses).
+
+- rp_id = `hardchats.casuconsulto.click`, origin
+  `https://hardchats.casuconsulto.click`: the page host, not the
+  api host (`api.casuconsulto.click/bownser`) — webauthn binds
+  rp_id to a registrable suffix of the page origin. narrowest
+  binding (apex would let any sibling subdomain drive a
+  ceremony); cost: preview host cannot use passkeys, passcode
+  fallback there. `BOWNSER_PASSKEY_RP_ID`/`_ORIGIN` override for
+  dev only; changing rp_id orphans enrolled keys.
+- `POST /auth/passkey/options` -> `{ok, challenge, rp_id,
+  allow_credentials, timeout, user_verification}` (b64url).
+- `POST /auth/passkey {credential_id, client_data_json,
+  authenticator_data, signature}` -> session response identical
+  to `POST /auth`. challenges single-use (burned on any attempt),
+  5min ttl, purpose-bound; auth rate-limit bucket.
+- `POST /auth/passkey/enroll/options` + `/auth/passkey/enroll
+  {credential_id, attestation_object, client_data_json}` gated
+  by live session bearer or `{passcode}` in body (bootstrap);
+  machine/mcp/user tokens cannot enroll.
+- registry `passkeys.json` beside `users.json`
+  (`BOWNSER_PASSKEY_FILE` override, `off` disables), 0600,
+  atomic rename+fsync, loose perms/corrupt = refuse, never
+  silent reset. public keys only.
+- deployed: daemon 56bfd25 on ec2, brain restart only, holder
+  pid 1237560 unchanged, rollback
+  `bownser.bak-dc1e16f-pre-passkey`. go test ./... 16 packages
+  green (software-authenticator ceremony tests: all three algs,
+  refusals, clone counter, enroll gate). verified live: options
+  200 with rp_id + empty allow_credentials (nobody enrolled yet),
+  ungated enroll/options 401, status unauthed 401, cors preflight
+  from hardchats origin 204.
+- owed: oz enrollment (settings enroll button; hardchats web
+  wiring is the sibling slice — see hardchats repo), then a real
+  device login proof. note a credential enrolled under a
+  different rp_id (e.g. apex) will not answer here.
