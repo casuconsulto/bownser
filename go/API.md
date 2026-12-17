@@ -158,8 +158,15 @@ query params, never path segments — f27's final shape
   has_more, limit, next_before_ts?} limit default 100 max 200
   (clamped), bad limit/before_ts 400
 - `GET /bownser/search?q=&conversation=&before_ts=&limit=`
-  -> {ok, q, results:[newest first], has_more, limit,
-  next_before_ts?} limit default 50 max 100, q required <=512
+  -> {ok, q, predicate, results:[newest first], has_more,
+  limit, next_before_ts?} limit default 50 max 100
+- `POST /bownser/search {q?, predicate?, conversation?,
+  before_ts?, limit?}` structured predicate search (oz dec 16
+  2026): fields as data compiled daemon-side before limit —
+  types, types_exclude, nick_in, nick_not_in, channels,
+  text_contains, text_word, since_ts, until_ts; unknown
+  fields 400, no regex. spec + builder api:
+  go/PREDICATE-SEARCH.md
 - `GET /bownser/status` -> f20 shape + version (ldflags stamp
   now wired through daemon options — the "" cosmetic gap is
   fixed), uptime_sec, archive_configured

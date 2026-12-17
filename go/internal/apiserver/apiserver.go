@@ -234,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /users", s.authed(s.handleUsers))
 	mux.HandleFunc("GET /history", s.authed(s.handleHistory))
 	mux.HandleFunc("GET /search", s.authed(s.handleSearch))
+	mux.HandleFunc("POST /search", s.authed(s.handleSearch))
 	mux.HandleFunc("GET /recent", s.authed(s.handleRecent))
 	mux.HandleFunc("POST /send", s.authed(s.handleSend))
 	mux.HandleFunc("POST /join", s.authed(s.handleJoinPart("join")))

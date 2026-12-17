@@ -288,14 +288,14 @@ func (a daemonArchive) History(ctx context.Context, conversation string, beforeT
 	return a.client.History(ctx, conversation, beforeTS, hasBefore, limit)
 }
 
-func (a daemonArchive) Search(ctx context.Context, q, conversation string, beforeTS float64, hasBefore bool, limit int) (apiserver.Page, error) {
+func (a daemonArchive) Search(ctx context.Context, pred apiserver.SearchPredicate, conversation string, beforeTS float64, hasBefore bool, limit int) (apiserver.Page, error) {
 	if conversation != "" {
 		sess, channel, err := a.root.resolveConversation(conversation)
 		if err != nil {
 			return apiserver.Page{}, apiserver.ErrUnknownConversation
 		}
 		if !sess.kvBridge() {
-			return sess.childSearch(q, channel, beforeTS, hasBefore, limit), nil
+			return sess.childSearch(pred, channel, beforeTS, hasBefore, limit), nil
 		}
 	}
 	// unscoped search is the kv-bridge archive (apiserver
@@ -303,7 +303,7 @@ func (a daemonArchive) Search(ctx context.Context, q, conversation string, befor
 	if a.client == nil {
 		return apiserver.Page{}, apiserver.ErrArchiveUnavailable
 	}
-	return a.client.Search(ctx, q, conversation, beforeTS, hasBefore, limit)
+	return a.client.Search(ctx, pred, conversation, beforeTS, hasBefore, limit)
 }
 
 func (a daemonArchive) Health(ctx context.Context) (map[string]any, error) {

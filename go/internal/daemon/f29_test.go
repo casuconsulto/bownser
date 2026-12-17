@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ozmos343/bownser/go/internal/apiserver"
 	"github.com/ozmos343/bownser/go/internal/config"
 )
 
@@ -195,7 +196,7 @@ func TestF29ChildHistoryAndSearch(t *testing.T) {
 			page.Messages[0])
 	}
 	// search: substring over text+nick, newest first, channel scoped
-	page, err = arch.Search(context.Background(), "HELLO",
+	page, err = arch.Search(context.Background(), apiserver.SearchPredicate{Q: "HELLO"},
 		"irc:tacitus:ircd.chat:#hardchats-test", 0, false, 10)
 	if err != nil || len(page.Messages) != 2 {
 		t.Fatalf("search rows = %d err=%v", len(page.Messages), err)
@@ -206,7 +207,7 @@ func TestF29ChildHistoryAndSearch(t *testing.T) {
 	// search without conversation: child namespaces included for
 	// the acting user is apiserver-scoped; daemon-level unscoped
 	// search stays primary-archive only, so nil client = error
-	if _, err := arch.Search(context.Background(), "hello", "", 0, false, 10); err == nil {
+	if _, err := arch.Search(context.Background(), apiserver.SearchPredicate{Q: "hello"}, "", 0, false, 10); err == nil {
 		t.Fatal("unscoped search with no archive client accepted")
 	}
 }

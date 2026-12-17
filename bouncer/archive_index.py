@@ -45,11 +45,13 @@ Design notes (dec 11, 2026):
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .burst import cap_art_lines
+from .predicate import validate as validate_predicate
 
 logger = logging.getLogger("bouncer.archive_index")
 
@@ -112,6 +114,7 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.create_function("word_match", 2, _word_match)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(SCHEMA)
@@ -527,6 +530,104 @@ def search(
         sql += " AND ts < ?"
         params.append(float(before_ts))
     sql += " ORDER BY ts DESC, id DESC LIMIT ?"
+    params.append(limit + 1)
+    rows = conn.execute(sql, params).fetchall()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    return {"results": [_row_shape(r) for r in rows], "has_more": has_more}
+
+
+def _word_match(text: Optional[str], term: Optional[str]) -> int:
+    """sqlite word_match(text, term): literal word-boundary match.
+
+    Term is data, regex-escaped here; word chars are [A-Za-z0-9_]
+    plus irc nick punctuation is treated as boundary. Bounded:
+    archive text rows are line-sized.
+    """
+    if not text or not term:
+        return 0
+    pattern = r"(?<![A-Za-z0-9_])" + re.escape(term) + r"(?![A-Za-z0-9_])"
+    return 1 if re.search(pattern, text, re.IGNORECASE) else 0
+
+
+def _placeholders(n: int) -> str:
+    return ",".join("?" * n)
+
+
+def search_predicate(
+    conn: sqlite3.Connection,
+    predicate: Dict[str, Any],
+    channel: Optional[str] = None,
+    before_ts: Optional[float] = None,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """Structured predicate search (oz dec 16 2026).
+
+    Fields as data (bouncer.predicate schema), compiled to a
+    parameterized query applied before ORDER BY/LIMIT, so noise
+    rows never eat a page. `channel` is the caller's authorized
+    scope and ANDs with predicate channels. Legacy `q` inside
+    the predicate keeps fts/like text+nick+art semantics.
+    """
+    pred = validate_predicate(predicate)
+    limit = max(1, min(int(limit), 100))
+    clauses = ["type NOT IN ('names','names_end')"]
+    params: List[Any] = []
+    q = pred.get("q", "")
+    if q:
+        if has_fts(conn) and q.split():
+            art_match = " AND ".join(
+                "art_lines LIKE ? ESCAPE '\\'" for _ in q.split())
+            clauses.append(
+                "(rowid IN (SELECT rowid FROM messages_fts "
+                "WHERE messages_fts MATCH ?) "
+                f"OR (art_lines IS NOT NULL AND {art_match}))")
+            params.append(_fts_query(q))
+            params.extend("%" + _like_escape(t) + "%" for t in q.split())
+        else:
+            clauses.append(
+                "(text LIKE ? ESCAPE '\\' OR nick LIKE ? ESCAPE '\\' "
+                "OR (art_lines IS NOT NULL AND art_lines LIKE ? ESCAPE '\\'))")
+            params.extend(["%" + _like_escape(q) + "%"] * 3)
+    if pred.get("types"):
+        clauses.append(f"type IN ({_placeholders(len(pred['types']))})")
+        params.extend(pred["types"])
+    if pred.get("types_exclude"):
+        clauses.append(
+            f"type NOT IN ({_placeholders(len(pred['types_exclude']))})")
+        params.extend(pred["types_exclude"])
+    if pred.get("nick_in"):
+        clauses.append(
+            f"lower(nick) IN ({_placeholders(len(pred['nick_in']))})")
+        params.extend(n.lower() for n in pred["nick_in"])
+    if pred.get("nick_not_in"):
+        clauses.append(
+            f"lower(nick) NOT IN ({_placeholders(len(pred['nick_not_in']))})")
+        params.extend(n.lower() for n in pred["nick_not_in"])
+    if pred.get("channels"):
+        clauses.append(
+            f"channel_lc IN ({_placeholders(len(pred['channels']))})")
+        params.extend(c.lower() for c in pred["channels"])
+    if pred.get("text_contains"):
+        clauses.append("text LIKE ? ESCAPE '\\'")
+        params.append("%" + _like_escape(pred["text_contains"]) + "%")
+    if pred.get("text_word"):
+        clauses.append("word_match(text, ?) = 1")
+        params.append(pred["text_word"])
+    if pred.get("since_ts") is not None:
+        clauses.append("ts >= ?")
+        params.append(pred["since_ts"])
+    if pred.get("until_ts") is not None:
+        clauses.append("ts <= ?")
+        params.append(pred["until_ts"])
+    if channel:
+        clauses.append("channel_lc=?")
+        params.append(channel.lower())
+    if before_ts is not None:
+        clauses.append("ts < ?")
+        params.append(float(before_ts))
+    sql = ("SELECT * FROM messages WHERE " + " AND ".join(clauses)
+           + " ORDER BY ts DESC, id DESC LIMIT ?")
     params.append(limit + 1)
     rows = conn.execute(sql, params).fetchall()
     has_more = len(rows) > limit

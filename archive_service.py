@@ -20,6 +20,10 @@ Endpoints (all require `Authorization: Bearer <ARCHIVE_TOKEN>`):
           &before_ts=<float>
       -> {ok, results:[same shape, newest first], has_more}
       Matches summary/message text and terms inside art_lines.
+  POST /archive/search {predicate:{...}, channel?, before_ts?,
+          limit?} -> same shape. Structured predicate fields as
+      data (bouncer.predicate), compiled parameterized and
+      applied before limit. Spec: go/PREDICATE-SEARCH.md.
   GET /archive/health -> {ok, count, oldest_ts, newest_ts, fts5}
 
 Env: ARCHIVE_TOKEN (required), ARCHIVE_DB (default archive/archive.db),
@@ -37,6 +41,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from bouncer import archive_index
+from bouncer.predicate import PredicateError
 
 logger = logging.getLogger("archive_service")
 
@@ -140,6 +145,52 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
         except ValueError:
             return self._send(400, {"ok": False, "error": "bad numeric parameter"})
+        except Exception as exc:
+            logger.error("request failed: %s", exc)
+            return self._send(500, {"ok": False, "error": "internal"})
+
+
+    def do_POST(self):  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        if not self._authed():
+            return self._send(401, {"ok": False, "error": "unauthorized"})
+        if path != "/archive/search":
+            return self._send(404, {"ok": False, "error": "not found"})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 65536:
+            return self._send(400, {"ok": False, "error": "bad body size"})
+        try:
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("body must be an object")
+            predicate = body.get("predicate") or {}
+            if body.get("q"):
+                predicate = {**predicate, "q": body["q"]}
+            if not predicate:
+                return self._send(400, {"ok": False,
+                                        "error": "predicate required"})
+            conn = archive_index.connect(DB_PATH)
+            try:
+                result = archive_index.search_predicate(
+                    conn,
+                    predicate,
+                    channel=body.get("channel") or None,
+                    before_ts=(float(body["before_ts"])
+                               if body.get("before_ts") is not None
+                               else None),
+                    limit=int(body.get("limit") or 50),
+                )
+            finally:
+                conn.close()
+            return self._send(200, {"ok": True, **result})
+        except PredicateError as exc:
+            return self._send(400, {"ok": False, "error": str(exc)})
+        except (ValueError, TypeError):
+            return self._send(400, {"ok": False, "error": "bad request body"})
         except Exception as exc:
             logger.error("request failed: %s", exc)
             return self._send(500, {"ok": False, "error": "internal"})

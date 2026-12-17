@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -31,6 +32,7 @@ type ndjsonRow struct {
 	channel string
 	nick    string
 	text    string
+	typ     string
 }
 
 // childRows reads the session's ndjson namespace newest-first,
@@ -93,6 +95,7 @@ func readNdjsonFile(path string) []ndjsonRow {
 			Channel string  `json:"channel"`
 			Nick    string  `json:"nick"`
 			Text    string  `json:"text"`
+			Type    string  `json:"type"`
 		}
 		if json.Unmarshal(line, &probe) != nil {
 			continue // torn/corrupt line: skip, never wedge history
@@ -101,7 +104,7 @@ func readNdjsonFile(path string) []ndjsonRow {
 		copy(raw, line)
 		rows = append(rows, ndjsonRow{
 			raw: raw, ts: probe.TS, channel: probe.Channel,
-			nick: probe.Nick, text: probe.Text,
+			nick: probe.Nick, text: probe.Text, typ: probe.Type,
 		})
 	}
 	return rows
@@ -128,10 +131,71 @@ func (d *Daemon) childHistory(channel string, beforeTS float64, hasBefore bool, 
 	return apiserver.Page{Messages: msgs, HasMore: hasMore}
 }
 
-// childSearch: case-insensitive substring over text + nick,
-// newest first (archive service shape).
-func (d *Daemon) childSearch(q, channel string, beforeTS float64, hasBefore bool, limit int) apiserver.Page {
-	needle := strings.ToLower(q)
+// predicateMatch applies the structured predicate to one child
+// row; same semantics as archive_index.search_predicate.
+func predicateMatch(pred apiserver.SearchPredicate, r *ndjsonRow) bool {
+	if r.typ == "names" || r.typ == "names_end" {
+		return false
+	}
+	if pred.Q != "" {
+		needle := strings.ToLower(pred.Q)
+		if !strings.Contains(strings.ToLower(r.text), needle) &&
+			!strings.Contains(strings.ToLower(r.nick), needle) {
+			return false
+		}
+	}
+	if len(pred.Types) > 0 && !containsFold(pred.Types, r.typ, false) {
+		return false
+	}
+	if len(pred.TypesExclude) > 0 && containsFold(pred.TypesExclude, r.typ, false) {
+		return false
+	}
+	if len(pred.NickIn) > 0 && !containsFold(pred.NickIn, r.nick, true) {
+		return false
+	}
+	if len(pred.NickNotIn) > 0 && containsFold(pred.NickNotIn, r.nick, true) {
+		return false
+	}
+	if len(pred.Channels) > 0 && !containsFold(pred.Channels, r.channel, true) {
+		return false
+	}
+	if pred.TextContains != "" &&
+		!strings.Contains(strings.ToLower(r.text), strings.ToLower(pred.TextContains)) {
+		return false
+	}
+	if pred.TextWord != "" {
+		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` +
+			regexp.QuoteMeta(pred.TextWord) + `([^A-Za-z0-9_]|$)`)
+		if !re.MatchString(r.text) {
+			return false
+		}
+	}
+	if pred.SinceTS != nil && r.ts < *pred.SinceTS {
+		return false
+	}
+	if pred.UntilTS != nil && r.ts > *pred.UntilTS {
+		return false
+	}
+	return true
+}
+
+func containsFold(items []string, value string, fold bool) bool {
+	for _, item := range items {
+		if fold {
+			if strings.EqualFold(item, value) {
+				return true
+			}
+		} else if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+// childSearch: structured predicate over the child's ndjson
+// rows, newest first (archive service shape). Filtering happens
+// during the scan, before the limit collects rows.
+func (d *Daemon) childSearch(pred apiserver.SearchPredicate, channel string, beforeTS float64, hasBefore bool, limit int) apiserver.Page {
 	rows, more := d.childRows(limit, func(r *ndjsonRow) bool {
 		if channel != "" && r.channel != channel {
 			return false
@@ -139,8 +203,7 @@ func (d *Daemon) childSearch(q, channel string, beforeTS float64, hasBefore bool
 		if hasBefore && r.ts >= beforeTS {
 			return false
 		}
-		return strings.Contains(strings.ToLower(r.text), needle) ||
-			strings.Contains(strings.ToLower(r.nick), needle)
+		return predicateMatch(pred, r)
 	})
 	hasMore := more
 	if len(rows) > limit {

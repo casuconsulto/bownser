@@ -67,7 +67,7 @@ var (
 // in production; see archiveclient.go).
 type Archive interface {
 	History(ctx context.Context, conversation string, beforeTS float64, hasBefore bool, limit int) (Page, error)
-	Search(ctx context.Context, q, conversation string, beforeTS float64, hasBefore bool, limit int) (Page, error)
+	Search(ctx context.Context, pred SearchPredicate, conversation string, beforeTS float64, hasBefore bool, limit int) (Page, error)
 	Health(ctx context.Context) (map[string]any, error)
 }
 
@@ -217,13 +217,77 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, body)
 }
 
+// handleSearch: legacy GET ?q=, GET ?predicate=<json>, or
+// POST {q?, predicate?, conversation?, before_ts?, limit?}.
+// Structured predicate fields as data (predicate.go), unknown
+// fields reject, applied daemon-side before limit.
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" || len(q) > maxQueryLen {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "q required (max 512 chars)"})
+	var pred SearchPredicate
+	conv := r.URL.Query().Get("conversation")
+	limit, beforeTS, hasBefore, ok := pageParams(w, r, searchDefaultLimit, searchMaxLimit)
+	if !ok {
 		return
 	}
-	conv := r.URL.Query().Get("conversation")
+	if r.Method == http.MethodPost {
+		var body struct {
+			Q            string           `json:"q"`
+			Predicate    *SearchPredicate `json:"predicate"`
+			Conversation string           `json:"conversation"`
+			BeforeTS     *float64         `json:"before_ts"`
+			Limit        *int             `json:"limit"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "bad search body"})
+			return
+		}
+		if body.Predicate != nil {
+			pred = *body.Predicate
+		}
+		if body.Q != "" {
+			pred.Q = body.Q
+		}
+		if body.Conversation != "" {
+			conv = body.Conversation
+		}
+		if body.BeforeTS != nil {
+			if *body.BeforeTS < 0 {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "bad before_ts"})
+				return
+			}
+			beforeTS, hasBefore = *body.BeforeTS, true
+		}
+		if body.Limit != nil {
+			if *body.Limit < 1 {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "bad limit"})
+				return
+			}
+			limit = min(*body.Limit, searchMaxLimit)
+		}
+	} else {
+		pred.Q = strings.TrimSpace(r.URL.Query().Get("q"))
+		if raw := r.URL.Query().Get("predicate"); raw != "" {
+			dec := json.NewDecoder(strings.NewReader(raw))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&pred); err != nil {
+				writeJSON(w, 400, map[string]any{"ok": false, "error": "bad predicate"})
+				return
+			}
+			if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+				pred.Q = q
+			}
+		}
+	}
+	pred.Q = strings.TrimSpace(pred.Q)
+	if pred.Empty() {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "q or predicate required"})
+		return
+	}
+	if err := pred.Validate(); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
 	// search without a conversation searches the default
 	// archive namespace; only admin/machine may do that.
 	if conv == "" {
@@ -235,17 +299,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		forbidden(w)
 		return
 	}
-	limit, beforeTS, hasBefore, ok := pageParams(w, r, searchDefaultLimit, searchMaxLimit)
-	if !ok {
-		return
-	}
 	if s.opts.Archive == nil {
 		s.archiveError(w, ErrArchiveUnavailable)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	page, err := s.opts.Archive.Search(ctx, q, conv, beforeTS, hasBefore, limit)
+	page, err := s.opts.Archive.Search(ctx, pred, conv, beforeTS, hasBefore, limit)
 	if err != nil {
 		s.archiveError(w, err)
 		return
@@ -255,8 +315,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		results = []json.RawMessage{}
 	}
 	body := map[string]any{
-		"ok": true, "q": q, "results": results,
-		"has_more": page.HasMore, "limit": limit,
+		"ok": true, "q": pred.Q, "predicate": pred,
+		"results": results, "has_more": page.HasMore, "limit": limit,
 	}
 	if conv != "" {
 		body["conversation"] = conv

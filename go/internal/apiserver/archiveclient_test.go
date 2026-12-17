@@ -51,7 +51,7 @@ func TestArchiveClientProxy(t *testing.T) {
 	if !strings.Contains(string(page.Messages[0]), "art_lines") {
 		t.Fatalf("raw row lost art_lines: %s", page.Messages[0])
 	}
-	page, err = client.Search(context.Background(), "banana", "", 0, false, 50)
+	page, err = client.Search(context.Background(), SearchPredicate{Q: "banana"}, "", 0, false, 50)
 	if err != nil || !page.HasMore || strings.Contains(gotQuery, "channel=") {
 		t.Fatalf("search page=%+v err=%v query=%q", page, err, gotQuery)
 	}

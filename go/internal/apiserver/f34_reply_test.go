@@ -59,7 +59,7 @@ func (a *replyArchive) History(_ context.Context, conversation string, _ float64
 	}
 	return Page{Messages: msgs}, nil
 }
-func (a *replyArchive) Search(context.Context, string, string, float64, bool, int) (Page, error) {
+func (a *replyArchive) Search(context.Context, SearchPredicate, string, float64, bool, int) (Page, error) {
 	return Page{}, nil
 }
 func (a *replyArchive) Health(context.Context) (map[string]any, error) {

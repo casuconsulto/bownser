@@ -39,6 +39,7 @@ type fakeArchive struct {
 	lastBefore   float64
 	lastHas      bool
 	lastQ        string
+	lastPred     SearchPredicate
 }
 
 func pageOf(ts ...float64) Page {
@@ -62,9 +63,10 @@ func (f *fakeArchive) History(_ context.Context, conversation string, beforeTS f
 	return pageOf(100, 200), nil
 }
 
-func (f *fakeArchive) Search(_ context.Context, q, conversation string, beforeTS float64, hasBefore bool, limit int) (Page, error) {
+func (f *fakeArchive) Search(_ context.Context, pred SearchPredicate, conversation string, beforeTS float64, hasBefore bool, limit int) (Page, error) {
+	q := pred.Q
 	f.searchCalls++
-	f.lastQ, f.lastConv, f.lastBefore, f.lastHas, f.lastLimit = q, conversation, beforeTS, hasBefore, limit
+	f.lastQ, f.lastPred, f.lastConv, f.lastBefore, f.lastHas, f.lastLimit = q, pred, conversation, beforeTS, hasBefore, limit
 	if f.err != nil {
 		return Page{}, f.err
 	}
