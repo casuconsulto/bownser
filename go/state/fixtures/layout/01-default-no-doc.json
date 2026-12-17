@@ -1,0 +1,33 @@
+{
+  "note": "no layout doc ever written: rooms block then dms block, daemon order within each, types never interleaved even when daemon order interleaves them",
+  "doc": null,
+  "conversations": [
+    {
+      "id": "irc:oz:ircd.chat:sniff"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#tcpdirect"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#casuconsulto"
+    },
+    {
+      "id": "irc:oz:ircd.chat:sq"
+    }
+  ],
+  "expect": {
+    "pinned": [],
+    "regular": [
+      "irc:oz:ircd.chat:#tcpdirect",
+      "irc:oz:ircd.chat:#casuconsulto",
+      "irc:oz:ircd.chat:sniff",
+      "irc:oz:ircd.chat:sq"
+    ],
+    "nav": [
+      "irc:oz:ircd.chat:#tcpdirect",
+      "irc:oz:ircd.chat:#casuconsulto",
+      "irc:oz:ircd.chat:sniff",
+      "irc:oz:ircd.chat:sq"
+    ]
+  }
+}

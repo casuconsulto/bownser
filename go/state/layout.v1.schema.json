@@ -1,0 +1,138 @@
+{
+    "$defs": {
+        "entryId": {
+            "description": "irc:<user>:<server>:<target>; legacy irc:<server>:<target> is normalized by the server to the default account. target #/&-prefixed = room, otherwise dm; the id's tree must match.",
+            "maxLength": 512,
+            "pattern": "^irc:[^:\\s]+:[^:\\s]+(:[^\\s]+)?$",
+            "type": "string"
+        },
+        "group": {
+            "properties": {
+                "color": {
+                    "description": "free token; each client maps tokens to its palette, unknown token = default.",
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+                    "type": "string"
+                },
+                "entries": {
+                    "items": {
+                        "$ref": "#/$defs/entryId"
+                    },
+                    "type": "array",
+                    "uniqueItems": true
+                },
+                "name": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                }
+            },
+            "required": [
+                "name",
+                "entries"
+            ],
+            "type": "object"
+        },
+        "groupId": {
+            "description": "client-minted opaque id, g- + ulid/uuid, never reused, unique across both trees.",
+            "maxLength": 80,
+            "pattern": "^g-[A-Za-z0-9][A-Za-z0-9_-]*$",
+            "type": "string"
+        },
+        "pinnedEntry": {
+            "properties": {
+                "id": {
+                    "minLength": 1,
+                    "type": "string"
+                },
+                "kind": {
+                    "enum": [
+                        "entry",
+                        "group"
+                    ]
+                }
+            },
+            "required": [
+                "kind",
+                "id"
+            ],
+            "type": "object"
+        },
+        "tree": {
+            "properties": {
+                "bucket": {
+                    "description": "bucket internal order: derived members listed here render first in this order; unlisted derived members append in daemon order.",
+                    "items": {
+                        "$ref": "#/$defs/entryId"
+                    },
+                    "type": "array",
+                    "uniqueItems": true
+                },
+                "groups": {
+                    "additionalProperties": {
+                        "$ref": "#/$defs/group"
+                    },
+                    "propertyNames": {
+                        "$ref": "#/$defs/groupId"
+                    },
+                    "type": "object"
+                },
+                "order": {
+                    "description": "group ids of this tree plus this tree's bucket token ($rooms or $dms), each exactly once; pinned groups are absent while pinned.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": "array",
+                    "uniqueItems": true
+                },
+                "pinned": {
+                    "items": {
+                        "$ref": "#/$defs/pinnedEntry"
+                    },
+                    "type": "array"
+                }
+            },
+            "required": [
+                "pinned",
+                "order",
+                "groups",
+                "bucket"
+            ],
+            "type": "object"
+        }
+    },
+    "$id": "https://casuconsulto.click/bownser/state/layout.v1.schema.json",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "central layout/prefs for la.irc + hardchats (go/STATE-STORE.md). this schema is the shape; the model rules it cannot express are enforced by the daemon validator and pinned by fixtures/layout/*.json: one home per entry, entry type matches its tree, group ids unique across trees, every group in exactly one of pinned/order, the tree bucket ($rooms/$dms) in order exactly once, caps doc <= 64KiB / <= 100 groups / <= 1000 entry ids. unknown fields are allowed and preserved on write (forward compat within v1).",
+    "properties": {
+        "dms": {
+            "$ref": "#/$defs/tree"
+        },
+        "rooms": {
+            "$ref": "#/$defs/tree"
+        },
+        "type_order": {
+            "items": {
+                "enum": [
+                    "rooms",
+                    "dms"
+                ]
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array",
+            "uniqueItems": true
+        },
+        "v": {
+            "const": 1
+        }
+    },
+    "required": [
+        "v",
+        "type_order",
+        "rooms",
+        "dms"
+    ],
+    "title": "bownser layout document v1",
+    "type": "object"
+}

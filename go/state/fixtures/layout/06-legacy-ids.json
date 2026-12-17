@@ -1,0 +1,60 @@
+{
+  "note": "legacy irc:<server>:<target> ids in the doc match the daemon's full irc:oz:... ids (the server also normalizes them on write)",
+  "doc": {
+    "v": 1,
+    "type_order": [
+      "rooms",
+      "dms"
+    ],
+    "rooms": {
+      "pinned": [
+        {
+          "kind": "entry",
+          "id": "irc:ircd.chat:#tcpdirect"
+        }
+      ],
+      "order": [
+        "$rooms"
+      ],
+      "groups": {},
+      "bucket": [
+        "irc:ircd.chat:#alpha"
+      ]
+    },
+    "dms": {
+      "pinned": [],
+      "order": [
+        "$dms"
+      ],
+      "groups": {},
+      "bucket": [
+        "irc:ircd.chat:sniff"
+      ]
+    }
+  },
+  "conversations": [
+    {
+      "id": "irc:oz:ircd.chat:#tcpdirect"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#alpha"
+    },
+    {
+      "id": "irc:oz:ircd.chat:sniff"
+    }
+  ],
+  "expect": {
+    "pinned": [
+      "irc:oz:ircd.chat:#tcpdirect"
+    ],
+    "regular": [
+      "irc:oz:ircd.chat:#alpha",
+      "irc:oz:ircd.chat:sniff"
+    ],
+    "nav": [
+      "irc:oz:ircd.chat:#tcpdirect",
+      "irc:oz:ircd.chat:#alpha",
+      "irc:oz:ircd.chat:sniff"
+    ]
+  }
+}

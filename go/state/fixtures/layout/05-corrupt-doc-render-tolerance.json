@@ -1,0 +1,69 @@
+{
+  "note": "render-only tolerance (the daemon validator rejects this doc on PUT): a group missing from pinned and order renders at the end of its type block; an entry placed in the wrong tree is ignored there and lands in its own bucket; nothing reported is unrenderable",
+  "doc": {
+    "v": 1,
+    "type_order": [
+      "rooms",
+      "dms"
+    ],
+    "rooms": {
+      "pinned": [],
+      "order": [
+        "$rooms"
+      ],
+      "groups": {
+        "g-orphan": {
+          "name": "orphan",
+          "entries": [
+            "irc:oz:ircd.chat:#orphaned"
+          ]
+        }
+      },
+      "bucket": []
+    },
+    "dms": {
+      "pinned": [],
+      "order": [
+        "$dms"
+      ],
+      "groups": {
+        "g-wrong": {
+          "name": "wrong",
+          "entries": [
+            "irc:oz:ircd.chat:#misplaced"
+          ]
+        }
+      },
+      "bucket": []
+    }
+  },
+  "conversations": [
+    {
+      "id": "irc:oz:ircd.chat:#misplaced"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#orphaned"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#plain"
+    },
+    {
+      "id": "irc:oz:ircd.chat:sniff"
+    }
+  ],
+  "expect": {
+    "pinned": [],
+    "regular": [
+      "irc:oz:ircd.chat:#misplaced",
+      "irc:oz:ircd.chat:#plain",
+      "irc:oz:ircd.chat:#orphaned",
+      "irc:oz:ircd.chat:sniff"
+    ],
+    "nav": [
+      "irc:oz:ircd.chat:#misplaced",
+      "irc:oz:ircd.chat:#plain",
+      "irc:oz:ircd.chat:#orphaned",
+      "irc:oz:ircd.chat:sniff"
+    ]
+  }
+}

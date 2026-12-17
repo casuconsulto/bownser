@@ -1,0 +1,89 @@
+{
+  "note": "bucket internal order is the bucket list (listed first), unlisted derived members append in daemon order; grouped entries are not in the bucket; a dms group below the dms bucket renders after it",
+  "doc": {
+    "v": 1,
+    "type_order": [
+      "rooms",
+      "dms"
+    ],
+    "rooms": {
+      "pinned": [],
+      "order": [
+        "g-a",
+        "$rooms"
+      ],
+      "groups": {
+        "g-a": {
+          "name": "a",
+          "entries": [
+            "irc:oz:ircd.chat:#grouped"
+          ]
+        }
+      },
+      "bucket": [
+        "irc:oz:ircd.chat:#zeta",
+        "irc:oz:ircd.chat:#alpha"
+      ]
+    },
+    "dms": {
+      "pinned": [],
+      "order": [
+        "$dms",
+        "g-dm"
+      ],
+      "groups": {
+        "g-dm": {
+          "name": "dm",
+          "entries": [
+            "irc:oz:ircd.chat:dmgrouped"
+          ]
+        }
+      },
+      "bucket": []
+    }
+  },
+  "conversations": [
+    {
+      "id": "irc:oz:ircd.chat:#alpha"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#grouped"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#zeta"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#newroom"
+    },
+    {
+      "id": "irc:oz:ircd.chat:dmgrouped"
+    },
+    {
+      "id": "irc:oz:ircd.chat:newdm"
+    },
+    {
+      "id": "irc:oz:ircd.chat:otherdm"
+    }
+  ],
+  "expect": {
+    "pinned": [],
+    "regular": [
+      "irc:oz:ircd.chat:#grouped",
+      "irc:oz:ircd.chat:#zeta",
+      "irc:oz:ircd.chat:#alpha",
+      "irc:oz:ircd.chat:#newroom",
+      "irc:oz:ircd.chat:newdm",
+      "irc:oz:ircd.chat:otherdm",
+      "irc:oz:ircd.chat:dmgrouped"
+    ],
+    "nav": [
+      "irc:oz:ircd.chat:#grouped",
+      "irc:oz:ircd.chat:#zeta",
+      "irc:oz:ircd.chat:#alpha",
+      "irc:oz:ircd.chat:#newroom",
+      "irc:oz:ircd.chat:newdm",
+      "irc:oz:ircd.chat:otherdm",
+      "irc:oz:ircd.chat:dmgrouped"
+    ]
+  }
+}

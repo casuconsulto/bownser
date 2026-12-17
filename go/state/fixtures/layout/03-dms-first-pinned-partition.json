@@ -1,0 +1,88 @@
+{
+  "note": "type_order dms first swaps both blocks wholesale; pinned section partitions by type in type_order, pinned entries and groups interleave within a type block",
+  "doc": {
+    "v": 1,
+    "type_order": [
+      "dms",
+      "rooms"
+    ],
+    "rooms": {
+      "pinned": [
+        {
+          "kind": "entry",
+          "id": "irc:oz:ircd.chat:#tcpdirect"
+        }
+      ],
+      "order": [
+        "$rooms"
+      ],
+      "groups": {},
+      "bucket": []
+    },
+    "dms": {
+      "pinned": [
+        {
+          "kind": "entry",
+          "id": "irc:oz:ircd.chat:sniff"
+        },
+        {
+          "kind": "group",
+          "id": "g-close"
+        }
+      ],
+      "order": [
+        "$dms"
+      ],
+      "groups": {
+        "g-close": {
+          "name": "close",
+          "entries": [
+            "irc:oz:ircd.chat:sq",
+            "irc:oz:ircd.chat:emily"
+          ]
+        }
+      },
+      "bucket": []
+    }
+  },
+  "conversations": [
+    {
+      "id": "irc:oz:ircd.chat:#tcpdirect"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#casuconsulto"
+    },
+    {
+      "id": "irc:oz:ircd.chat:sniff"
+    },
+    {
+      "id": "irc:oz:ircd.chat:sq"
+    },
+    {
+      "id": "irc:oz:ircd.chat:emily"
+    },
+    {
+      "id": "irc:oz:ircd.chat:bob"
+    }
+  ],
+  "expect": {
+    "pinned": [
+      "irc:oz:ircd.chat:sniff",
+      "irc:oz:ircd.chat:sq",
+      "irc:oz:ircd.chat:emily",
+      "irc:oz:ircd.chat:#tcpdirect"
+    ],
+    "regular": [
+      "irc:oz:ircd.chat:bob",
+      "irc:oz:ircd.chat:#casuconsulto"
+    ],
+    "nav": [
+      "irc:oz:ircd.chat:sniff",
+      "irc:oz:ircd.chat:sq",
+      "irc:oz:ircd.chat:emily",
+      "irc:oz:ircd.chat:#tcpdirect",
+      "irc:oz:ircd.chat:bob",
+      "irc:oz:ircd.chat:#casuconsulto"
+    ]
+  }
+}

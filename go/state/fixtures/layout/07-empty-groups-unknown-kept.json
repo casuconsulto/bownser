@@ -1,0 +1,71 @@
+{
+  "note": "empty groups persist and render no rows; unknown bucket/group ids keep their slots and are skipped until the conversation returns",
+  "doc": {
+    "v": 1,
+    "type_order": [
+      "rooms",
+      "dms"
+    ],
+    "rooms": {
+      "pinned": [],
+      "order": [
+        "g-empty",
+        "$rooms",
+        "g-gone"
+      ],
+      "groups": {
+        "g-empty": {
+          "name": "empty",
+          "entries": []
+        },
+        "g-gone": {
+          "name": "gone",
+          "entries": [
+            "irc:oz:ircd.chat:#parted"
+          ]
+        }
+      },
+      "bucket": [
+        "irc:oz:ircd.chat:#alsoparted",
+        "irc:oz:ircd.chat:#alpha"
+      ]
+    },
+    "dms": {
+      "pinned": [
+        {
+          "kind": "group",
+          "id": "g-dmempty"
+        }
+      ],
+      "order": [
+        "$dms"
+      ],
+      "groups": {
+        "g-dmempty": {
+          "name": "dmempty",
+          "entries": []
+        }
+      },
+      "bucket": []
+    }
+  },
+  "conversations": [
+    {
+      "id": "irc:oz:ircd.chat:#alpha"
+    },
+    {
+      "id": "irc:oz:ircd.chat:sniff"
+    }
+  ],
+  "expect": {
+    "pinned": [],
+    "regular": [
+      "irc:oz:ircd.chat:#alpha",
+      "irc:oz:ircd.chat:sniff"
+    ],
+    "nav": [
+      "irc:oz:ircd.chat:#alpha",
+      "irc:oz:ircd.chat:sniff"
+    ]
+  }
+}

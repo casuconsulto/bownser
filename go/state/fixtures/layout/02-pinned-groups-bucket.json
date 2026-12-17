@@ -1,0 +1,100 @@
+{
+  "note": "pinned entry + pinned group (group absent from order while pinned), bucket above a group in order, unknown ids kept in doc and skipped in render, unlisted new entries append to their bucket in daemon order",
+  "doc": {
+    "v": 1,
+    "type_order": [
+      "rooms",
+      "dms"
+    ],
+    "rooms": {
+      "pinned": [
+        {
+          "kind": "entry",
+          "id": "irc:oz:ircd.chat:#tcpdirect"
+        },
+        {
+          "kind": "group",
+          "id": "g-projects"
+        }
+      ],
+      "order": [
+        "$rooms",
+        "g-later"
+      ],
+      "groups": {
+        "g-projects": {
+          "name": "projects",
+          "color": "mint",
+          "entries": [
+            "irc:oz:ircd.chat:#casuconsulto",
+            "irc:oz:ircd.chat:#parted"
+          ]
+        },
+        "g-later": {
+          "name": "later",
+          "entries": [
+            "irc:oz:ircd.chat:#hardchats-test"
+          ]
+        }
+      },
+      "bucket": [
+        "irc:oz:ircd.chat:#alpha"
+      ]
+    },
+    "dms": {
+      "pinned": [],
+      "order": [
+        "$dms"
+      ],
+      "groups": {},
+      "bucket": [
+        "irc:oz:ircd.chat:sniff"
+      ]
+    }
+  },
+  "conversations": [
+    {
+      "id": "irc:oz:ircd.chat:#hardchats-test"
+    },
+    {
+      "id": "irc:oz:ircd.chat:sniff"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#tcpdirect"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#casuconsulto"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#alpha"
+    },
+    {
+      "id": "irc:oz:ircd.chat:#beta"
+    },
+    {
+      "id": "irc:oz:ircd.chat:sq"
+    }
+  ],
+  "expect": {
+    "pinned": [
+      "irc:oz:ircd.chat:#tcpdirect",
+      "irc:oz:ircd.chat:#casuconsulto"
+    ],
+    "regular": [
+      "irc:oz:ircd.chat:#alpha",
+      "irc:oz:ircd.chat:#beta",
+      "irc:oz:ircd.chat:#hardchats-test",
+      "irc:oz:ircd.chat:sniff",
+      "irc:oz:ircd.chat:sq"
+    ],
+    "nav": [
+      "irc:oz:ircd.chat:#tcpdirect",
+      "irc:oz:ircd.chat:#casuconsulto",
+      "irc:oz:ircd.chat:#alpha",
+      "irc:oz:ircd.chat:#beta",
+      "irc:oz:ircd.chat:#hardchats-test",
+      "irc:oz:ircd.chat:sniff",
+      "irc:oz:ircd.chat:sq"
+    ]
+  }
+}
