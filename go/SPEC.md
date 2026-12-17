@@ -577,9 +577,19 @@ multiple users in bownser is the general shape, tacitus is user two.
     sent-ledger. dedupe; exclude commands, art blocks,
     url-only, bot-command invocations, quoted/pasted blocks.
     corpus + index live on the daemon host (ec2) 0600 outside
-    git, never leave box/lenovo, never in logs/reports (counts
-    only). other users' corpora are theirs: endpoint serves the
-    session user's corpus only, cross-user 403 (f27 shape).
+    git, never in logs/reports (counts only). other users'
+    corpora are theirs: endpoint serves the session user's
+    corpus only, cross-user 403 (f27 shape).
+    correction (oz, dec 16 2026 21:58 cst): the "corpus never
+    leaves box/lenovo / local-only" constraint in the original
+    f34 text was tacitus's restated shape (local model, corpus
+    stays on oz's machines), not an oz rule — oz never said
+    those words; he approved autocomplete generally with "go".
+    oz chose colab for lora training dec 16 21:58 cst, so the
+    corpus may travel to colab for training. serving stays
+    local (merged gguf lfm2-oz on lenovo ollama, explicit
+    model, eval-gated flip); corpus contents still never in
+    chat/logs/commits.
   - retrieval: lexical first (token-overlap/tf-idf over own
     messages, in-daemon, zero-dep go ethos; corpus is short
     messages, embeddings buy little until proven otherwise and
@@ -603,8 +613,10 @@ multiple users in bownser is the general shape, tacitus is user two.
     (~800ms inline, longer reply mode) and returns empty
     rather than late. streaming only if measured need.
   - privacy: prefix + context go daemon -> harness -> lenovo
-    ollama over tailnet only. no cloud model for this feature,
-    ever, without a new oz ruling. completion requests are not
+    ollama over tailnet only. no cloud model serves this
+    feature (training exception: colab lora, oz dec 16 2026
+    21:58 cst, see corpus correction above). completion
+    requests are not
     ledgered (they are not sends); accepted text enters the
     ledger only when oz actually sends it, as his words.
   - proof rules: no channel sends as proof (test channel only,

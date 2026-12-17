@@ -7,8 +7,10 @@ ADAPTER support was llama/mistral/gemma only, and ollama >=0.34.1
 removed ADAPTER entirely. the route is: train adapter -> merge
 into base (peft merge_and_unload) -> llama.cpp convert_hf_to_gguf
 -> llama-quantize -> ollama create lfm2-oz FROM ./merged.gguf.
-the merged weights are corpus-derived: they stay on the lenovo,
-never uploaded, treated like the corpus itself.
+the merged weights are corpus-derived, treated like the corpus
+itself. training host: lenovo cpu originally; colab gpu chosen
+by oz dec 16 2026 21:58 cst (colab_train.ipynb) -- the
+local-only constraint was tacitus framing, not an oz rule.
 
 training shape: prompt-shaped examples from prep.py (chat template
 user turn = slice-1 BuildPrompt, completion = continuation,
@@ -85,15 +87,27 @@ def dry_run(args):
     return 0
 
 
+def resolve_device_dtype(args):
+    import torch
+    device = args.device
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = {"fp32": torch.float32, "bf16": torch.bfloat16,
+             "fp16": torch.float16}[args.dtype]
+    return device, dtype
+
+
 def build_model(args):
     import torch
     from peft import LoraConfig, get_peft_model
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     torch.set_num_threads(args.threads or os.cpu_count() or 4)
+    device, dtype = resolve_device_dtype(args)
+    args._device = device
     tok = AutoTokenizer.from_pretrained(args.base)
     model = AutoModelForCausalLM.from_pretrained(
-        args.base, dtype=torch.float32)
+        args.base, dtype=dtype).to(device)
     targets = ["q_proj", "k_proj", "v_proj", "out_proj",
                "w1", "w2", "w3"]
     if args.conv_targets:
@@ -130,7 +144,7 @@ def encode(tok, args):
     return rows
 
 
-def collate(batch, pad_id):
+def collate(batch, pad_id, device="cpu"):
     import torch
     width = max(len(ids) for ids, _ in batch)
     input_ids, labels, attn = [], [], []
@@ -139,8 +153,9 @@ def collate(batch, pad_id):
         input_ids.append(ids + [pad_id] * pad)
         labels.append(lab + [-100] * pad)
         attn.append([1] * len(ids) + [0] * pad)
-    return (torch.tensor(input_ids), torch.tensor(labels),
-            torch.tensor(attn))
+    return (torch.tensor(input_ids, device=device),
+            torch.tensor(labels, device=device),
+            torch.tensor(attn, device=device))
 
 
 def train(args):
@@ -177,7 +192,7 @@ def train(args):
             for g in opt.param_groups:
                 g["lr"] = lr_at(step)
             input_ids, labels, attn = collate(
-                rows[i:i + args.batch], pad_id)
+                rows[i:i + args.batch], pad_id, args._device)
             out = model(input_ids=input_ids, attention_mask=attn,
                         labels=labels)
             out.loss.backward()
@@ -214,7 +229,7 @@ def benchmark(args):
     model.train()
     times = []
     for i in range(args.benchmark_steps + 1):  # first = warmup
-        input_ids, labels, attn = collate(rows, pad_id)
+        input_ids, labels, attn = collate(rows, pad_id, args._device)
         t0 = time.time()
         out = model(input_ids=input_ids, attention_mask=attn,
                     labels=labels)
@@ -242,8 +257,9 @@ def merge(args):
     import torch
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
+    _, dtype = resolve_device_dtype(args)
     base = AutoModelForCausalLM.from_pretrained(
-        args.base, dtype=torch.float32)
+        args.base, dtype=dtype)
     model = PeftModel.from_pretrained(base, args.adapter)
     merged = model.merge_and_unload()
     os.makedirs(args.merge_out, exist_ok=True)
@@ -251,7 +267,7 @@ def merge(args):
     AutoTokenizer.from_pretrained(args.base).save_pretrained(
         args.merge_out)
     print(f"merge: merged checkpoint in {args.merge_out} "
-          f"(corpus-derived weights: lenovo only, never upload)")
+          f"(corpus-derived weights)")
     return 0
 
 
@@ -271,6 +287,12 @@ def main(argv=None):
                     help="plain docs repeated per epoch (voice prior)")
     ap.add_argument("--max-len", type=int, default=192)
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--device", default="cpu",
+                    choices=["cpu", "cuda", "auto"],
+                    help="cpu default (lenovo); cuda for colab")
+    ap.add_argument("--dtype", default="fp32",
+                    choices=["fp32", "bf16", "fp16"],
+                    help="fp32 default (lenovo cpu); bf16 on colab gpu")
     ap.add_argument("--seed", type=int, default=343)
     ap.add_argument("--conv-targets", action="store_true",
                     help="also adapt conv in_proj (liquid tutorial set)")

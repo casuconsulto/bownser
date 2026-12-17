@@ -1,8 +1,12 @@
 # f34 slice 3 — lora voice adapter: assessment + pipeline
 
-status dec 16 2026: assessment done, pipeline built + dry-run on
-synthetic data only. nothing trained on the real corpus, corpus
-has not moved. oz go was dec 16 17:19 cst (spec go/SPEC.md f34:
+status dec 16 2026 ~22:00 cst: colab path chosen by oz (21:58
+cst) — colab_train.ipynb ready, nothing trained yet, corpus
+unmoved. correction: the local-only corpus constraint below was
+tacitus's restated shape, not an oz rule (oz never said those
+words; spec f34 + STATUS.md s22). lenovo route below remains
+documented as the alternative. serving still local lfm2-oz,
+eval-gated. oz go was dec 16 17:19 cst (spec go/SPEC.md f34:
 retrieval first, reply second, lora third). oz train-now decision
 dec 16 20:43 cst. step 0 verified remotely dec 16 evening via
 ollama api from the box: ollama 0.40.22, lfm2:latest =
@@ -205,11 +209,10 @@ latency. either is coherent; mixing them is not.
 4. retrieval-only forever: zero training cost, voice ceiling is
    few-shot; reply mode gets no voice prior. legitimate end
    state if ghost feel is already acceptable.
-5. cloud training: oz decision only, never default, stop gate.
-   privacy cost named plainly: the corpus (or weights derived
-   from it) would leave ec2/box/lenovo to a third party, against
-   the f34 spec's local-only rule; a new oz ruling would have
-   to supersede it. not needed for feasibility — cpu fits.
+5. cloud training: CHOSEN by oz dec 16 2026 21:58 cst (colab).
+   the "local-only rule" it supposedly violated was tacitus
+   framing, not oz's (see status header). corpus travels to
+   google for training; serving stays local.
 
 ## blockers / unknowns
 
@@ -220,3 +223,32 @@ latency. either is coherent; mixing them is not.
   lenovo. 1.2b top end (119m) is near the ~2h line.
 - windows acl for corpus/training dir is manual (step 1).
 - daemon prompt variant for --examples 0 not built (named above).
+
+## colab path (oz, dec 16 2026 21:58 cst)
+
+`colab_train.ipynb` in this dir. oz steps, exact:
+
+1. get the corpus onto the lenovo (one scp from the box; corpus
+   contents never in chat/logs/commits):
+   `scp tacitus@cloud.casuconsulto.click:/srv/projects/bownser/logs/complete-corpus/oz.ndjson .`
+   (adjust user/key to whatever oz uses for the box; file is 0600.)
+2. open the notebook in colab (drive copy or upload the .ipynb
+   from this repo), runtime > change runtime type > gpu.
+3. runtime > run all; when the file picker appears in cell 3,
+   upload `oz.ndjson`.
+4. wait for training (minutes on t4), cell 8 downloads
+   `lfm2-oz-q8_0.gguf` + `holdout.jsonl`.
+5. runtime > disconnect and delete runtime (corpus copy dies
+   with the colab vm). delete the lenovo oz.ndjson too if wanted.
+6. lenovo serving: gguf beside a Modelfile (`FROM
+   ./lfm2-oz-q8_0.gguf`, see Modelfile.example),
+   `ollama create lfm2-oz -f Modelfile`.
+7. eval before serving: `python3 eval.py --holdout
+   holdout.jsonl --host http://127.0.0.1:11434` (base
+   lfm2:latest vs candidate lfm2-oz:latest). flip
+   `BOWNSER_COMPLETE_MODEL=lfm2-oz:latest` on the daemon only
+   if candidate beats base; rollback = flip back.
+
+train_lora.py --device/--dtype (default cpu/fp32) is what makes
+the same script run both places; notebook passes cuda/bf16,
+merge fp32.
