@@ -228,10 +228,14 @@ latency. either is coherent; mixing them is not.
 
 `colab_train.ipynb` in this dir. oz steps, exact:
 
-1. get the corpus onto the lenovo (one scp from the box; corpus
-   contents never in chat/logs/commits):
-   `scp tacitus@cloud.casuconsulto.click:/srv/projects/bownser/logs/complete-corpus/oz.ndjson .`
-   (adjust user/key to whatever oz uses for the box; file is 0600.)
+1. get the corpus onto the lenovo (corpus contents never in
+   chat/logs/commits). corpus lives on ec2
+   (ubuntu@54.204.96.124:/srv/projects/bownser/logs/complete-corpus/oz.ndjson,
+   0600 ubuntu) — NOT on cloud.casuconsulto.click (cloudzy), the
+   earlier step naming that host was wrong (oz hit no-such-file
+   dec 16 22:01 cst). staged copy on cloudzy under oz's home,
+   sha256-verified against ec2 (a4acd6f8... dec 16):
+   `scp oz@cloud.casuconsulto.click:/home/oz/complete-corpus/oz.ndjson .`
 2. open the notebook in colab (drive copy or upload the .ipynb
    from this repo), runtime > change runtime type > gpu.
 3. runtime > run all; when the file picker appears in cell 3,
