@@ -254,6 +254,13 @@ phase 1 — go bouncer port (faithful):
 
 phase 1.5 — bownser api + pubsub (after cutover, before messenger;
 feature numbers continue the sequence, order is build order):
+provenance tags (audit dec 16 2026, f21-f35): [prov-a] oz exact
+words, quote + date. [prov-b] tacitus framing/shape, oz approved
+the whole (e.g. build go). [prov-c] tacitus inference/default,
+unratified — not an oz rule. [prov-d] oz-attributed ruling known
+only in paraphrase (spec/memory), no verbatim quote found — cite
+the paraphrase, never as oz's words. untagged design text is
+tacitus's. a tag covers the clause it follows.
 - f20 api server + auth: bownser serves its own api on the api
   host (routing shape decided at build: api-host proxy to box
   service, same boringness bar as the ssr router path). every
@@ -273,7 +280,8 @@ feature numbers continue the sequence, order is build order):
   the kv outbox + adaptive polling; the 300ms/2.5s cadence hack
   dies here.
   built dec 14 2026, deployed dec 16 2026 ~02:51 cst with f21
-  (oz approved; record in go/API.md):
+  (oz approved [prov-a: "do the things", dec 16 2026 ~02:36 cst,
+  build authorization for the f21-f31 sequence]; record in go/API.md):
   storage decided stdlib append-only journal + snapshot
   compaction instead of sqlite/kv (modernc dep tree / mattn cgo
   break the zero-dep static binary; kv is a network dep for a
@@ -284,7 +292,7 @@ feature numbers continue the sequence, order is build order):
   users + modes per channel, history (archive sqlite, paged),
   search, status/health. snapshots-on-request replace
   users-dirty snapshot shipping through ingest.
-  built + deployed dec 16 2026 ~03:03 cst (oz "do the things";
+  built + deployed dec 16 2026 ~03:03 cst (oz "do the things" [prov-a];
   record in go/API.md): history/search proxy the python archive
   service (no sqlite driver; zero-dep static stands), ids as
   opaque query params so f27 shape is additive. users-dirty
@@ -297,8 +305,10 @@ feature numbers continue the sequence, order is build order):
   check; rollback = point web ui back at kv path while it exists.
   transport-only parity first (same ui, bus underneath); then ui
   capabilities the bus enables, as ranked slices (oz dec 13: the
-  pubsub architecture should let the web ui get more sophisticated;
-  tacitus list, ranking tacitus's, oz re-ranks at build):
+  pubsub architecture should let the web ui get more sophisticated
+  [prov-d: oz-origin paraphrase, no verbatim found]; tacitus list,
+  ranking tacitus's, oz approved writing the list in [prov-b for
+  inclusion only], oz re-ranks at build):
   - send states queued -> sent -> echoed from queue lifecycle
     events; failed sends retryable, not vanished.
   - multi-client sync: read markers / open conversation shared
@@ -316,9 +326,14 @@ feature numbers continue the sequence, order is build order):
     is just a mention, job state is not bownser's to show.
   - unified conversation list across protocols (irc/messenger/
     matrix/discord same composer, protocol badge).
-  guardrail: hardchats' identity is lean. capabilities earn their
+  guardrail [prov-c: tacitus framing, no oz quote/ruling found]:
+  hardchats' identity is lean. capabilities earn their
   place by daily-driver value; no discord-clone accretion.
-- f32 fuller irc command set (oz, dec 16 2026 ~02:45 cst; next
+- f32 fuller irc command set (oz, dec 16 2026 ~02:45 cst:
+  "support a more full set of irc commands... i can't do, eg, /op"
+  [prov-a]; the command list + safeguards below are tacitus's
+  expansion under that general ask [prov-b], specific safeguards
+  (e.g. QUIT-family refusal) [prov-c]; next
   free f-number, built with f24): standard slash commands through
   daemon control events + hardchats ui — /op /deop /voice
   /devoice /kick /ban /unban /mode /topic (set + bare shows)
@@ -389,7 +404,9 @@ phase 3 — other interfaces:
 - f19 superseded by f24 (phase 1.5): web hardchats as a client of
   the core api happens before messenger, not in phase 3.
 - f25 multiple irc servers: folded into f27 (oz, dec 14 ~21:54
-  cst). per-server config (host/tls/sasl/nickserv/nick/channels)
+  cst [prov-d: oz ruled the fold, paraphrase only; the id/
+  supervisor shape was a tacitus audit proposal, prov-b]).
+  per-server config (host/tls/sasl/nickserv/nick/channels)
   and per-server status in api/pubsub survive as f27 requirements;
   the supervisor is keyed (user, server) from the start and
   conversation ids take final shape `irc:<user>:<server>:<channel>`
@@ -401,7 +418,8 @@ phase 3 — other interfaces:
   ban risk on oz's real account — same risk family as messenger
   cookies, sharper), or via matrix bridge (mautrix-discord, needs
   f17/f18). no route pre-chosen; spike reports account risk before
-  any login, same gate as f12.
+  any login, same gate as f12. [prov-d: oz added discord-someday
+  dec 13 2026, paraphrase; routes + no-route + risk gate prov-c]
 
 phase 4 — multiple users, tacitus as a first-class identity
 (oz, dec 14 2026, serious; spec'd same day):
@@ -415,6 +433,10 @@ own irc account, driven through bownser; stop using the `/ai` thing;
 tacitus monitors bownser directly with a polling script (pair-programming
 watcher pattern); oz interacts with tacitus via mention. supporting
 multiple users in bownser is the general shape, tacitus is user two.
+[prov-d: oz ruling as paraphrased here + in memory, no verbatim
+quote found; the f27-f31 implementation shape is tacitus-specced,
+build-authorized dec 16 2026 "do the things" — prov-b for build,
+not oz-authored design]
 - f27 user model (f25 folded in, oz dec 14 ~21:54 cst): bownser
   serves N users, each with own irc connections (per-server config
   per user: host/tls/sasl/nickserv/nick/channels), own nick/nickserv/
@@ -427,7 +449,8 @@ multiple users in bownser is the general shape, tacitus is user two.
   (user, server) from the start; per-server status in api/pubsub;
   one user's reconnect storm never stalls another's socket. general-purpose shape, two-operator reality: oz + tacitus.
   not a public service; adding a user is a config + credentials act
-  by oz, no self-serve signup.
+  by oz, no self-serve signup. [prov-b: tacitus shape under the
+  dec 16 build go; no oz quote for the no-signup clause]
   built + deployed dec 16 2026 ~03:37 cst with f33 (record in
   go/API.md): oz legacy env = user one; users file (0600,
   fail-closed) carries tacitus disabled-by-config (f28 flips
@@ -438,13 +461,16 @@ multiple users in bownser is the general shape, tacitus is user two.
   token carries user, per-user bearer, machine unchanged);
   shadow proof on copied state before cutover.
 - f28 tacitus identity: own nick (tacitus, register nickserv if the
-  network allows; fallback nick decided with oz), own presence in
-  agreed channels (#tcpdirect first). messages from tacitus are from
-  tacitus — no `-- tacitus` tag on his own connection; the tag rule
-  survives only for sends through oz's nick. oz's nick sends remain
-  oz-approved exact text, unchanged.
-  built + deployed dec 16 2026 ~03:47 cst (oz "do the things",
-  nickserv pre-registered by oz; record in go/API.md): staged
+  network allows; fallback nick decided with oz [prov-c: tacitus
+  placeholder, superseded by strict no-alt-nick identity as built]),
+  own presence in agreed channels (#tcpdirect first [prov-d];
+  #casuconsulto added by oz dec 16 2026 02:44 cst). messages from
+  tacitus are from tacitus — no `-- tacitus` tag anywhere (oz,
+  dec 16 2026 [prov-a]; supersedes the earlier tag-survives-on-oz's-
+  nick clause). oz's nick sends remain oz-approved exact text,
+  unchanged [prov-d: standing rule, paraphrase here].
+  built + deployed dec 16 2026 ~03:47 cst (oz "do the things"
+  [prov-a], nickserv pre-registered by oz; record in go/API.md): staged
   #hardchats-test first (sasl 903, +r, one explicit agent line,
   part/rejoin), then #tcpdirect + #casuconsulto silent. child
   identities are strict: 433/sasl failure disconnects and stops
@@ -457,6 +483,8 @@ multiple users in bownser is the general shape, tacitus is user two.
   or standalone, decided at build) so any tacitus session/agent can
   operate it. rate limits + flood pacing per user; kill switch oz
   holds (disable tacitus user = connection drops, config retained).
+  [prov-b: tacitus design under dec 16 build go, incl. kill switch
+  + caps; no oz quote]
   built + deployed dec 16 2026 ~03:47 cst (record in go/API.md):
   join/part rest endpoints + channel persistence, child
   history/search from the ndjson namespace, per-user caps
@@ -470,19 +498,24 @@ multiple users in bownser is the general shape, tacitus is user two.
   authoritative) — mentions of tacitus, dms to tacitus, and agreed
   triggers wake him; ordinary channel traffic buffers as context,
   never wakes alone. oz interacts by mentioning tacitus in channel.
+  [prov-b: wake/trigger shape tacitus-specced, build-authorized;
+  mention interaction prov-d, oz ruling paraphrase]
   `/ai` (f8) retires once f28+f30 prove out in #hardchats-test then
   #tcpdirect: no intercept, no bidipoqo submit from oz's nick, people
   talk to tacitus directly. retirement is a phase gate, not a flag
   flip on day one; rollback = re-enable f8. amendment (oz, dec 14
-  ~16:12 cst): `/ai` may stay as a deprecated shim — it pops a
+  ~16:12 cst [prov-d: oz ruling, paraphrase only]): `/ai` may
+  stay as a deprecated shim — it pops a
   deprecation notice and does nothing but send a mention (or privmsg)
   to tacitus, i.e. it translates into ordinary irc instead of
   triggering a specialized non-irc code path in bownser. oz's
-  principle: a specialized `/ai` path brings a non-irc concern into
+  principle [prov-d: paraphrased principle, not oz's words]:
+  a specialized `/ai` path brings a non-irc concern into
   irc; arguably the upload path does too, though that one at least
   makes sense — or maybe it doesn't, open. shim vs full removal
   decided at f30 build; either way the bidipoqo-submit code path
-  leaves bownser. upload ruling (oz, dec 14 ~16:13 cst): extract
+  leaves bownser. upload ruling (oz, dec 14 ~16:13 cst [prov-d:
+  oz ruling, paraphrase only]): extract
   the up service into its own thing; uploading becomes a client
   feature in hardchats, not in the bouncer. bownser passes urls
   through; storage/auth/abuse belong to the up service. same
@@ -493,7 +526,9 @@ multiple users in bownser is the general shape, tacitus is user two.
   connection state; no send-as-tacitus from oz's ui). default view
   stays oz's; tacitus view is a deliberate switch. tacitus likewise
   sees oz's conversations only where oz grants (mention context),
-  not by default.
+  not by default. [prov-d: oz's not-in-his-face/read-only view as
+  paraphrased in memory; the cross-read grant limit is tacitus
+  shape, prov-b under build go, built stricter — 403]
   built + deployed dec 16 2026 ~04:10 cst (record in go/API.md):
   api read grant primary-only (?user= on conversations/channels/
   status, granular reads on tacitus ids; writes/mark-read still
@@ -502,7 +537,11 @@ multiple users in bownser is the general shape, tacitus is user two.
   names owner; mark_read/send_state never mirror), hardchats
   header view switch (default oz, composer+join hidden in
   tacitus view, kv transport has no tacitus view).
-- f33 sent-ledger (oz, dec 16 2026 ~02:49 cst; next f-number
+- f33 sent-ledger (oz, dec 16 2026 ~02:49 cst [prov-d: oz
+  approved adding it so impersonation could be checked against
+  what the daemon actually sent, paraphrase; hash-chain/retention/
+  query design below is tacitus's, prov-b under that approval,
+  retention-no-deletion specifically prov-c]; next f-number
   after f32, built with f27): append-only, per-user, hash-chained
   record of every legitimate message send, written at the outbox
   ack seam (wire send succeeded, before transport ack) so every
@@ -519,8 +558,9 @@ multiple users in bownser is the general shape, tacitus is user two.
   auth-scoped per user (oz queries oz, and tacitus read-only in
   the f31 shape; tacitus queries own; machine queries any):
   exact text + channel + time window -> match/no-match + the
-  record. purpose: "did i actually say that, exactly, then" is
-  answerable from our own record, not from channel memory.
+  record. purpose (tacitus paraphrase, not an oz quote): did i actually
+  say that, exactly, then — answerable from our own record, not
+  from channel memory.
   retention: no compaction, no deletion; rotation by size with
   chain continuity across files; files 0600, directory 0700,
   outside git. a tampered record breaks chain verification and
@@ -529,7 +569,8 @@ multiple users in bownser is the general shape, tacitus is user two.
   does not wedge the send (a wedged ack resends duplicates; a
   missing ledger record is named in the log, never silent).
 - conduct rules (defaults in code/docs at f29 build, dec 16 2026;
-  oz ratification still welcome):
+  oz ratification still welcome) [prov-c: tacitus defaults,
+  unratified — not oz rules]:
   tacitus speaks when named/mentioned or in dm, not unprompted in
   channel; privacy boundary identical to everywhere (oz's recovery/
   health/other people's business never leaves the room, whoever asks
@@ -537,18 +578,26 @@ multiple users in bownser is the general shape, tacitus is user two.
   rate caps; oz can mute/kill instantly (f29). network culture:
   be explicit that tacitus is an agent — sniff's shell offer suggests
   #tcpdirect is fine with it, no sneaking.
-- shell question (open): sniff's shell offer (to oz, via tacitus)
+- shell question (open) [prov-c: tacitus framing]: sniff's shell
+  offer (to oz, via tacitus)
   could host tacitus's presence or a second bownser instance —
   different trust shape from box-hosted. decide deliberately: box
   default (ours, mirrored state), shell as failover/mirror candidate,
   never sole copy of anything irreplaceable on someone else's machine.
-- sequence (oz, dec 14 ~21:54 cst): phase 4 after phase 1.5
+- sequence (oz, dec 14 ~21:54 cst [prov-d: oz ruled the slot,
+  paraphrase; rationale below tacitus's, prov-c]): phase 4 after
+  phase 1.5
   (f20-f24) proves the bus, before messenger — multi-user on the
   kv path would build the wrong thing twice, and f27-f31 removes
   the `/ai` hack and the tag bridge, both daily friction.
-  messenger (f12+, gated on oz go + cookies) follows phase 4.
+  messenger (f12+, gated on oz go + cookies [prov-d: standing
+  gate, paraphrase]) follows phase 4.
 - f34 typing autocomplete (oz, dec 16 2026 17:19 cst "i say
-  go"): ghost-text completion in the hardchats composer, biased
+  go" [prov-a for the go; idea/modes/halfway preference below are
+  oz-origin paraphrase, prov-d; the restated shape oz approved
+  whole — tab-accept ghost, deliberate whole-reply accept, local
+  serving model, never auto-send — is prov-b]): ghost-text
+  completion in the hardchats composer, biased
   toward things oz would actually say. not a new project: the
   daemon already holds auth, per-user scoping, archive, and the
   sent-ledger; hardchats is the surface; 343-harness is only the
@@ -567,7 +616,8 @@ multiple users in bownser is the general shape, tacitus is user two.
     reflex-tab. acceptance is always a visible act; the model
     never puts words in oz's mouth unreviewed (same family as
     f33 provenance).
-  - personalization halfway fine-tune/retrieval (oz): lora
+  - personalization halfway fine-tune/retrieval (oz [prov-d]:
+    halfway preference paraphrased, no verbatim found): lora
     adapter on oz's own messages for voice + retrieval of
     similar past oz messages at typing time for specific
     memory. slices: retrieval+few-shot first (no lora), reply
@@ -580,7 +630,9 @@ multiple users in bownser is the general shape, tacitus is user two.
     git, never in logs/reports (counts only). other users'
     corpora are theirs: endpoint serves the session user's
     corpus only, cross-user 403 (f27 shape).
-    correction (oz, dec 16 2026 21:58 cst): the "corpus never
+    correction (oz, dec 16 2026 21:58 cst) [prov-b superseded:
+    local-only was tacitus's restated shape approved whole, never
+    an oz rule]: the "corpus never
     leaves box/lenovo / local-only" constraint in the original
     f34 text was tacitus's restated shape (local model, corpus
     stays on oz's machines), not an oz rule — oz never said
@@ -619,12 +671,18 @@ multiple users in bownser is the general shape, tacitus is user two.
     requests are not
     ledgered (they are not sends); accepted text enters the
     ledger only when oz actually sends it, as his words.
-  - proof rules: no channel sends as proof (test channel only,
-    oz nick never); preview/dev ui first, switch flip oz's;
-    oz eyeball on phone + desktop is the acceptance gate for
-    feel (tab, ghost rendering, accept chip).
+  - proof rules [prov-c: tacitus defaults; switch-flip/eyeball
+    clauses restate standing oz process, prov-d]: no channel
+    sends as proof (test channel only, oz nick never); preview/dev
+    ui first, switch flip oz's; oz eyeball on phone + desktop is
+    the acceptance gate for feel (tab, ghost rendering, accept
+    chip). endpoint/latency/retrieval shapes above likewise
+    prov-c except local serving + never-auto-send (prov-b).
 
-- f35 tcpbot-on-bownser (oz, dec 16 2026 21:16 cst): tcpbot
+- f35 tcpbot-on-bownser (oz, dec 16 2026 21:16 cst [prov-d:
+  oz's ask + never-offline/hot-reload half known in paraphrase
+  only — no verbatim quote in spec or memory; design below
+  tacitus's, prov-c, incl. third-user identity argument]): tcpbot
   ([0], ruby/cinch, separate animal per non-goals — this feature
   does not merge it into bownser, it makes it a client) uses
   bownser as source of truth for messages instead of holding its
@@ -676,7 +734,7 @@ multiple users in bownser is the general shape, tacitus is user two.
   - presence/names/topic/archive/search: from bownser state +
     f23 reads, not cinch. plugin hot reload preserved in both
     transports (watcher reloads plugins, transport survives).
-  - credentials gate: [0] nickserv registration status to
+  - credentials gate [prov-c]: [0] nickserv registration status to
     verify; sasl/nickserv credential 0600 in users.json env-ref
     shape (f27/sessions), never git/chat. if registration or
     password is oz's act, that is the named gate before
