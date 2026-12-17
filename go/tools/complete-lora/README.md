@@ -3,7 +3,22 @@
 status dec 16 2026: assessment done, pipeline built + dry-run on
 synthetic data only. nothing trained on the real corpus, corpus
 has not moved. oz go was dec 16 17:19 cst (spec go/SPEC.md f34:
-retrieval first, reply second, lora third).
+retrieval first, reply second, lora third). oz train-now decision
+dec 16 20:43 cst. step 0 verified remotely dec 16 evening via
+ollama api from the box: ollama 0.40.22, lfm2:latest =
+LFM2-1.2B Q8_0 gguf, so --base LiquidAI/LFM2-1.2B matches.
+training host gate: local-agent has no exec tool (read + grant-
+gated file writes only), lenovo ssh :2222 exists but no tacitus
+key is authorized, ec2 (corpus home) is 2cpu/909mb and cannot
+train, corpus may not travel to the vm. two ways through, oz's
+pick: (a) authorize the cloud-box key
+(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKGe4C3tLINRY2KYO15XGM9YYEqIXyHLZjiN8PMtBiFQ
+tacitus-cloud-box) in lenovo authorized_keys for :2222, tacitus
+drives installs/benchmark/train/merge/ollama-create over tailnet
+ssh from the box, corpus ec2->lenovo; or (b) oz runs
+run-on-lenovo.ps1 one-paste (installs, synthetic benchmark gate,
+corpus scp ec2->lenovo, train, merge, gguf, ollama create,
+eval.py holdout comparison). eval.py + runner added dec 16.
 
 ## verdict up front
 
