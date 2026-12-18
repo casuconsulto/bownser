@@ -1,8 +1,14 @@
 # bownser status
 
-updated dec 18 2026 ~00:36 cst (passkey one-rp audit deployed, brain-only).
+updated dec 18 2026 ~12:05 cst (outbox long-poll deployed, brain-only).
 
-- live: go daemon cff5df4 on ec2 (passkey status endpoint; dec 18
+- live: go daemon fdce0f6 on ec2 (outbox long-poll push,
+  dec 18 sweep item 8: GET /outbox?wait=25 held by relay sqlite
+  store, cadence fallback for short-answering hosts; brain
+  restart only, holder pid 1272836 unchanged, rollback
+  bownser.bak-cff5df4-pre-outbox-longpoll; relay store migration
+  + rollback in hardchats repo/README). previously cff5df4
+  (passkey status endpoint; dec 18
   one-rp audit — hardchats kv verifier retired, client repointed
   here, brain restart only, holder pid 1272836 unchanged, rollback
   bownser.bak-56bfd25-pre-status). previously 56bfd25 (passkey login alternative,

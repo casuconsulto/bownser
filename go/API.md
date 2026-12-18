@@ -905,3 +905,40 @@ packed self only, x5c refuses).
   rp_id}`, session-gated (machine/mcp/user tokens refused), own
   count only, for the settings ui. the kv slice was preview-only,
   nobody enrolled anywhere yet.
+
+## outbox long-poll + relay sqlite store (built + DEPLOYED dec 18 2026, sweep item 8)
+
+- daemon: outbox loop holds `GET /outbox?wait=25` (client
+  timeout 40s, dedicated connection unchanged); empty-held
+  re-issues at once, items drain at once, a short-answering
+  host (pre-long-poll relay / kv-rest fallback) drops to the
+  dec 11 activity cadence (300ms fast, ramp to 2.5s idle) so
+  deploy order never matters and nothing gets hammered.
+  `OUTBOX_POLL_MS` is now only that fallback's fast interval.
+- relay (hardchats repo 56a2fc5): loopback upstash-rest shim +
+  kv.json retired; handlers use direct sqlite
+  (`api/bouncer/_store.js`, `HARDCHATS_DB_FILE`) in-process,
+  pipeline = one transaction, generation wakeup is the push.
+  first open imported legacy kv.json (23 keys / 1027 items
+  live); kv.json + timestamped backups stay on the box.
+  rollback: `_store.js export` to json, unset
+  `HARDCHATS_DB_FILE`, redeploy previous relay via driver.
+- deployed: relay via driver hardchats-relay service channel
+  (token verified live, status 401 checks ok), daemon
+  fdce0f6 brain restart only, holder pid 1272836 unchanged,
+  rollback `bownser.bak-cff5df4-pre-outbox-longpoll`.
+  verified live: relay long-poll peek held 3.03s for wait=3
+  empty; brain journal `outbox long-poll wait=25s`; one full
+  25s cycle with zero error lines; store integrity ok, push
+  subs 3 preserved, outbox depth 0, daemon heartbeat fresh;
+  hardchats / 200, bouncer status + bownser health + ws
+  unauth 401. no proof send (oz-nick send needs oz's ask;
+  wake path proven in hardchats tests, 315ms send->wake).
+  go test ./... 16 packages green; hardchats store-outbox
+  28/28 + router 4/4 (theme-selector failure pre-existing on
+  clean tree, unrelated).
+- vercel.json/middleware.js deleted from hardchats repo;
+  registry deploy_set still lists them — deploy-budget tree
+  was dirty from a parallel lane, so the 2-line removal is
+  owed once that tree is clean. service/preview sync sets
+  never included them; only the retired prod channel did.
