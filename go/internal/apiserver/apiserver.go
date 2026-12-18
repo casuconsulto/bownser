@@ -189,8 +189,8 @@ type Options struct {
 	PasskeyFile   string
 	PasskeyRPID   string
 	PasskeyOrigin string
-	Logf        func(format string, args ...any)
-	Now         func() time.Time // tests
+	Logf          func(format string, args ...any)
+	Now           func() time.Time // tests
 }
 
 type Server struct {
@@ -254,6 +254,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /auth/passkey", s.handlePasskeyLogin)
 	mux.HandleFunc("POST /auth/passkey/enroll/options", s.handlePasskeyEnrollOptions)
 	mux.HandleFunc("POST /auth/passkey/enroll", s.handlePasskeyEnroll)
+	mux.HandleFunc("GET /auth/passkey/status", s.handlePasskeyStatus)
 	mux.HandleFunc("GET /health", s.authed(s.handleHealth))
 	mux.HandleFunc("GET /status", s.authed(s.handleStatus))
 	mux.HandleFunc("GET /conversations", s.authed(s.handleConversations))

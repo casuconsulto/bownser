@@ -896,3 +896,12 @@ packed self only, x5c refuses).
   wiring is the sibling slice — see hardchats repo), then a real
   device login proof. note a credential enrolled under a
   different rp_id (e.g. apex) will not answer here.
+- dec 18 2026 audit: the sibling hardchats slice had built a
+  second design (kv verifier, rp `casuconsulto.click`) — collision,
+  retired there; this registry/rp is the one design for irc.
+  hardchats client now runs ceremonies here directly and adopts
+  the minted session as its ui cookie (`POST /api/bouncer/passkey/
+  session`). added `GET /auth/passkey/status` -> `{ok, count, user,
+  rp_id}`, session-gated (machine/mcp/user tokens refused), own
+  count only, for the settings ui. the kv slice was preview-only,
+  nobody enrolled anywhere yet.

@@ -503,3 +503,37 @@ func TestPasskeyRegistryLoosePermsRefused(t *testing.T) {
 		t.Fatalf("loose-perms registry: %d, want 500", code)
 	}
 }
+
+func TestPasskeyStatus(t *testing.T) {
+	base, _ := passkeyServer(t)
+	get := func(bearer string) (int, map[string]any) {
+		req, _ := http.NewRequest("GET", base+"/auth/passkey/status", nil)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var data map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&data)
+		return resp.StatusCode, data
+	}
+	if code, _ := get(""); code != 401 {
+		t.Fatalf("unauthed status: %d, want 401", code)
+	}
+	if code, _ := get("machine-token-123"); code != 401 {
+		t.Fatalf("machine status: %d, want 401", code)
+	}
+	token := authToken(t, base)
+	code, body := get(token)
+	if code != 200 || body["count"] != float64(0) || body["rp_id"] != defaultPasskeyRPID {
+		t.Fatalf("status empty: %d %v", code, body)
+	}
+	enroll(t, base, newTestAuthenticator(t, coseAlgES256), "none")
+	code, body = get(token)
+	if code != 200 || body["count"] != float64(1) || body["user"] != "oz" {
+		t.Fatalf("status enrolled: %d %v", code, body)
+	}
+}

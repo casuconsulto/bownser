@@ -12,6 +12,8 @@ package apiserver
 //	                                     POST /auth
 //	POST /auth/passkey/enroll/options -> creation options
 //	POST /auth/passkey/enroll         -> {ok, credential_id, user}
+//	GET  /auth/passkey/status         -> {ok, count, user, rp_id}
+//	                                     (session-gated; settings ui)
 //
 // enroll endpoints are gated by a live passcode session or by
 // the passcode itself in the body (bootstrap before any session
@@ -529,4 +531,39 @@ func (s *Server) passkeyStoreError(w http.ResponseWriter, err error) {
 	}
 	writeJSON(w, 500, map[string]any{"ok": false,
 		"error": "passkey registry unavailable"})
+}
+
+// handlePasskeyStatus reports the session user's enrolled count
+// for the settings ui. session-gated like enrollment (machine/mcp/
+// user tokens are not a person checking their keys); count is the
+// caller's own credentials only.
+func (s *Server) handlePasskeyStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.passkeyReady(w) {
+		return
+	}
+	user, kind := s.authedIdentity(r)
+	if kind != authSession || user == "" {
+		unauthorized(w)
+		return
+	}
+	p := s.passkeys
+	p.mu.Lock()
+	err := p.loadLocked()
+	count := 0
+	if err == nil {
+		for _, c := range p.creds {
+			if c.User == user {
+				count++
+			}
+		}
+	}
+	p.mu.Unlock()
+	if err != nil {
+		s.passkeyStoreError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "count": count, "user": user,
+		"rp_id": s.passkeyRPID(),
+	})
 }
