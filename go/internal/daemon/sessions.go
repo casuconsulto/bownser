@@ -73,8 +73,8 @@ type noopAPI struct{}
 func (noopAPI) Ingest([]*irc.Event, map[string][]channelstate.User, *irc.Status) bool {
 	return true
 }
-func (noopAPI) GetOutbox() ([]apiclient.OutboxItem, bool) { return nil, true }
-func (noopAPI) Ack([]string) bool                         { return true }
+func (noopAPI) GetOutboxWait(int) ([]apiclient.OutboxItem, bool) { return nil, true }
+func (noopAPI) Ack([]string) bool                                { return true }
 
 // buildSessions constructs every session except the
 // coordinator's own (already built in New through the same

@@ -15,16 +15,18 @@ import (
 )
 
 type fakeAPI struct {
-	mu         sync.Mutex
-	ingestOK   bool
-	batches    [][]*irc.Event
-	usersCalls []map[string][]channelstate.User
-	statuses   []*irc.Status
-	outbox     []apiclient.OutboxItem
-	outboxOnce bool
-	outboxErr  bool
-	acks       [][]string
-	ackOK      bool
+	mu          sync.Mutex
+	ingestOK    bool
+	batches     [][]*irc.Event
+	usersCalls  []map[string][]channelstate.User
+	statuses    []*irc.Status
+	outbox      []apiclient.OutboxItem
+	outboxOnce  bool
+	outboxErr   bool
+	outboxWaits []int
+	outboxHold  time.Duration // simulated server hold on empty
+	acks        [][]string
+	ackOK       bool
 }
 
 func newFakeAPI() *fakeAPI { return &fakeAPI{ingestOK: true, ackOK: true} }
@@ -38,10 +40,12 @@ func (f *fakeAPI) Ingest(events []*irc.Event, users map[string][]channelstate.Us
 	return f.ingestOK
 }
 
-func (f *fakeAPI) GetOutbox() ([]apiclient.OutboxItem, bool) {
+func (f *fakeAPI) GetOutboxWait(waitSec int) ([]apiclient.OutboxItem, bool) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.outboxWaits = append(f.outboxWaits, waitSec)
+	hold := f.outboxHold
 	if f.outboxErr {
+		f.mu.Unlock()
 		return nil, false
 	}
 	items := append([]apiclient.OutboxItem(nil), f.outbox...)
@@ -49,6 +53,10 @@ func (f *fakeAPI) GetOutbox() ([]apiclient.OutboxItem, bool) {
 		// real api removes acked items; draining after first poll
 		// models that and keeps ack-then-repoll from resending
 		f.outbox = nil
+	}
+	f.mu.Unlock()
+	if len(items) == 0 && hold > 0 {
+		time.Sleep(hold) // server held the long-poll, still empty
 	}
 	return items, true
 }

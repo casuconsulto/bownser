@@ -22,6 +22,7 @@ type recorded struct {
 	mu     sync.Mutex
 	method string
 	path   string
+	query  string
 	auth   string
 	ua     string
 	ctype  string
@@ -33,7 +34,7 @@ func (r *recorded) handler(status int, respBody string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		r.mu.Lock()
-		r.method, r.path = req.Method, req.URL.Path
+		r.method, r.path, r.query = req.Method, req.URL.Path, req.URL.RawQuery
 		r.auth = req.Header.Get("Authorization")
 		r.ua = req.Header.Get("User-Agent")
 		r.ctype = req.Header.Get("Content-Type")
@@ -276,5 +277,24 @@ func TestHTTPErrorStatusNoRetry(t *testing.T) {
 	}
 	if client.Ack([]string{"m1"}) {
 		t.Fatal("ack succeeded on 401")
+	}
+}
+
+func TestGetOutboxWaitSendsWaitParam(t *testing.T) {
+	rec := &recorded{}
+	srv := httptest.NewServer(rec.handler(200, `{"items":[],"waited_ms":25000}`))
+	defer srv.Close()
+	client := New(srv.URL+"/api/bouncer", "tok", Options{})
+	items, ok := client.GetOutboxWait(25)
+	if !ok || len(items) != 0 {
+		t.Fatalf("items=%v ok=%v", items, ok)
+	}
+	if rec.path != "/api/bouncer/outbox" || rec.query != "wait=25" {
+		t.Fatalf("%s?%s, want outbox?wait=25", rec.path, rec.query)
+	}
+	// wait=0 is the plain peek: no query at all
+	client.GetOutbox()
+	if rec.query != "" {
+		t.Fatalf("peek query %q, want empty", rec.query)
 	}
 }

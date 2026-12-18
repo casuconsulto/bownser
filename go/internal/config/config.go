@@ -76,9 +76,9 @@ type Config struct {
 	// kv transport kill switches (dec 16 2026 vercel-exit).
 	// zero value = enabled (legacy parity, tests build Config{}
 	// directly); "off"/"false"/"0"/"no"
-	// disables. outbox off = daemon stops polling vercel
-	// /api/bouncer/outbox (the request burn: 300ms active /
-	// 2.5s idle); kv-transport sends then queue in kv until
+	// disables. outbox off = daemon stops long-polling
+	// /api/bouncer/outbox; kv-transport sends then queue in
+	// the relay store until
 	// re-enabled + restart (one-step rollback). ingest off =
 	// no /ingest posts incl heartbeat (push fan-out rides
 	// ingest today, so ingest stays on until push has a

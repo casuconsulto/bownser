@@ -35,7 +35,7 @@ import (
 // slow ingest post never queues ahead of an outbox poll.
 type API interface {
 	Ingest(events []*irc.Event, users map[string][]channelstate.User, status *irc.Status) bool
-	GetOutbox() ([]apiclient.OutboxItem, bool)
+	GetOutboxWait(waitSec int) ([]apiclient.OutboxItem, bool)
 	Ack(ids []string) bool
 }
 
@@ -316,8 +316,10 @@ func (d *Daemon) initSession(opts Options) {
 		}
 		d.outbox = opts.OutboxAPI
 		if d.outbox == nil {
+			// outbox client timeout must exceed the 25s
+			// long-poll hold (outboxLongPollSec) plus slack.
 			d.outbox = apiclient.New(cfg.BouncerAPIBase, cfg.BouncerAPIToken,
-				apiclient.Options{Logf: d.logf})
+				apiclient.Options{Logf: d.logf, Timeout: 40 * time.Second})
 		}
 	} else {
 		d.api = noopAPI{}

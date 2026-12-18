@@ -12,13 +12,37 @@ import (
 	"github.com/ozmos343/bownser/go/internal/sendqueue"
 )
 
-// outbox poll cadence (dec 11 2026 latency fix): fast interval
-// inside the activity window, ramp to the idle ceiling outside it,
-// period-based so request time overlaps the interval.
+// outbox delivery (dec 18 2026, sweep item 8): long-poll push.
+// the loop holds GET /outbox?wait=25 against the relay, whose
+// sqlite store wakes it the moment a send lands — one held
+// request per idle window instead of the dec 11 poll ramp
+// (300ms fast inside the activity window, +0.4s/poll to a 2.5s
+// idle ceiling; the metered loop that burned the vercel quota
+// dec 16). the ramp survives only as the fallback cadence for a
+// relay that answers empty without holding (pre-long-poll
+// relay, kv-rest fallback host): detected from the short hold,
+// so deploy order between relay and daemon does not matter and
+// a short-answering server is never hammered.
 const (
+	outboxLongPollSec       = 25
 	outboxActivityWindowSec = 180.0
 	outboxIdleMaxSec        = 2.5
 	outboxIdleRampSec       = 0.4
+)
+
+// an empty answer that held at least this long was a real
+// long-poll expiry: re-issue at once. shorter = fallback host.
+// var, not const, so tests can shrink it.
+var outboxHeldThresholdSec = 1.0
+
+type outboxOutcome int
+
+const (
+	outboxItems        outboxOutcome = iota // items seen: drain, re-poll now
+	outboxHeldEmpty                         // long-poll expired empty: re-poll now
+	outboxShortEmpty                        // answered empty without holding: cadence sleep
+	outboxError                             // failure; backoff already slept in cycle
+	outboxDisconnected                      // irc not ready; fast-interval sleep already done
 )
 
 // nextOutboxInterval mirrors next_outbox_interval. pure, seconds.
@@ -159,15 +183,23 @@ func (d *Daemon) handleNPCommand(mid, channel, text string) {
 	}
 }
 
-// outboxLoop is _outbox_poll_loop.
+// outboxLoop holds the long-poll; see the constants above for
+// the fallback-cadence contract.
 func (d *Daemon) outboxLoop(ctx context.Context) {
 	fastInterval := math.Max(0.1, float64(d.cfg.OutboxPollMS)/1000.0)
 	idleInterval := fastInterval
+	d.logf("outbox long-poll wait=%ds (fallback cadence fast=%.3fs idle-max=%.1fs)",
+		outboxLongPollSec, fastInterval, outboxIdleMaxSec)
 
 	for ctx.Err() == nil {
 		cycleStart := time.Now()
-		idleInterval = d.outboxCycle(ctx, fastInterval, idleInterval)
-
+		var outcome outboxOutcome
+		idleInterval, outcome = d.outboxCycleWait(ctx, fastInterval, idleInterval, outboxLongPollSec)
+		if outcome != outboxShortEmpty {
+			continue
+		}
+		// fallback host answered empty without holding: the
+		// dec 11 activity-aware cadence, period-based.
 		now := float64(time.Now().UnixNano()) / 1e9
 		last := float64(d.lastActivity().UnixNano()) / 1e9
 		interval := nextOutboxInterval(now, last, idleInterval, fastInterval)
@@ -186,38 +218,51 @@ func (d *Daemon) outboxLoop(ctx context.Context) {
 	}
 }
 
-// outboxCycle is one poll. returns the idle interval to carry
-// forward (reset on activity, ceiling on error, as python).
+// outboxCycle is one immediate peek (wait=0), kept for tests and
+// the fallback path. returns the idle interval to carry forward.
 func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval float64) float64 {
+	idle, _ := d.outboxCycleWait(ctx, fastInterval, idleInterval, 0)
+	return idle
+}
+
+// outboxCycleWait is one long-poll (waitSec>0) or peek. returns
+// the idle interval to carry forward (reset on activity, ceiling
+// on error, as python) and how the cycle ended, which is what
+// the loop's re-issue-vs-cadence decision keys off.
+func (d *Daemon) outboxCycleWait(ctx context.Context, fastInterval, idleInterval float64, waitSec int) (float64, outboxOutcome) {
 	if !d.connectedFn() {
-		// skip polling if the irc socket is not ready to send
+		// skip polling if the irc socket is not ready to send;
+		// queued items wait in the store, nothing is lost, and
+		// the first cycle after reconnect drains them at once.
 		timer := time.NewTimer(time.Duration(fastInterval * float64(time.Second)))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 		case <-timer.C:
 		}
-		return idleInterval
+		return idleInterval, outboxDisconnected
 	}
 
-	items, ok := d.outbox.GetOutbox()
+	started := time.Now()
+	items, ok := d.outbox.GetOutboxWait(waitSec)
 	if !ok {
-		// kv refusing (rate limit / outage): back off hard
-		// instead of polling at fast cadence into the limit.
-		// ws is the main transport; kv sends
-		// (rollback/mcp) tolerate the delay, kv quota does not
-		// tolerate the hammering.
-		waitSec := math.Min(30, math.Max(2.5, idleInterval*2))
-		timer := time.NewTimer(time.Duration(waitSec * float64(time.Second)))
+		// api refusing (rate limit / outage): back off hard
+		// instead of re-issuing into the limit. ws is the main
+		// transport; kv sends (rollback/mcp) tolerate the delay.
+		waitBackoff := math.Min(30, math.Max(2.5, idleInterval*2))
+		timer := time.NewTimer(time.Duration(waitBackoff * float64(time.Second)))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 		case <-timer.C:
 		}
-		return waitSec
+		return waitBackoff, outboxError
 	}
 	if len(items) == 0 {
-		return idleInterval
+		if waitSec > 0 && time.Since(started).Seconds() >= outboxHeldThresholdSec {
+			return idleInterval, outboxHeldEmpty
+		}
+		return idleInterval, outboxShortEmpty
 	}
 	// something was queued: oz is at the keyboard
 	d.touchActivity()
@@ -229,15 +274,15 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 			continue
 		}
 		// f22: journal before dispatch; refusal (full/journal
-		// error) leaves the item in kv for the next poll.
-		// already-dispatched dedupes inside dispatch.
+		// error) leaves the item in the store for the next
+		// cycle. already-dispatched dedupes inside dispatch.
 		err := d.submitPersisted(outboxstore.Item{
 			ID: item.ID, Source: "kv", Channel: item.Channel,
 			Text: item.Text, Kind: item.Kind, TS: item.TS, Raw: item.Raw,
 			User: d.userName(), Server: d.serverLabel(),
 		})
 		if err != nil {
-			d.logf("outbox: item %s not accepted (%v); left in kv", item.ID, err)
+			d.logf("outbox: item %s not accepted (%v); left in store", item.ID, err)
 			continue
 		}
 		enqueued++
@@ -245,7 +290,7 @@ func (d *Daemon) outboxCycle(ctx context.Context, fastInterval, idleInterval flo
 	if enqueued > 0 {
 		d.logf("Enqueued %d messages from outbox", enqueued)
 	}
-	return idleInterval
+	return idleInterval, outboxItems
 }
 
 func (d *Daemon) markInFlight(mid string) {

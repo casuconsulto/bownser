@@ -1,5 +1,6 @@
 // package apiclient is the hardchats api client: POST /ingest,
-// GET /outbox, POST /ack. ported from bouncer/http_client.py.
+// GET /outbox (long-poll), POST /ack. ported from
+// bouncer/http_client.py; long-poll dec 18 2026 (sweep item 8).
 //
 // one keep-alive connection pool per client instance: callers that
 // must not queue behind each other (outbox polling vs ingest/ack)
@@ -208,13 +209,28 @@ func itemFromMap(m map[string]any) OutboxItem {
 	return item
 }
 
-// GetOutbox polls /outbox. accepts a bare array or an envelope
-// under messages/outbox/items/data. ok=false on failure so the
-// poll loop can back off instead of hammering a rate-limited kv
-// at fast cadence (dec 16: intermittent 502s under 300ms polls;
-// the ws path is primary now, kv polling must be a good citizen).
+// GetOutbox is GetOutboxWait(0): an immediate peek.
 func (c *Client) GetOutbox() ([]OutboxItem, bool) {
-	res, err := c.request("outbox", "GET", nil)
+	return c.GetOutboxWait(0)
+}
+
+// GetOutboxWait long-polls /outbox?wait=<sec>: the relay holds
+// an empty outbox until a send lands in its sqlite store or the
+// wait expires (dec 18 2026, sweep item 8 — replaces the
+// 300ms->2.5s poll ramp). accepts a bare array or an envelope
+// under messages/outbox/items/data. ok=false on failure so the
+// loop can back off instead of hammering at fast cadence. the
+// caller owns the http timeout: it must exceed waitSec (the
+// daemon's outbox client runs 40s for a 25s wait); a relay that
+// predates long-poll ignores ?wait and answers at once, which
+// the daemon detects from the short hold and falls back to its
+// old cadence — deploy order does not matter.
+func (c *Client) GetOutboxWait(waitSec int) ([]OutboxItem, bool) {
+	endpoint := "outbox"
+	if waitSec > 0 {
+		endpoint = fmt.Sprintf("outbox?wait=%d", waitSec)
+	}
+	res, err := c.request(endpoint, "GET", nil)
 	if err != nil {
 		c.logf("Failed to poll /outbox: %v", err)
 		return nil, false

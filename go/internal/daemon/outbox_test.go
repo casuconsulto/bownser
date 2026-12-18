@@ -274,3 +274,80 @@ func TestOutboxDedupesInFlightAcrossPolls(t *testing.T) {
 		t.Fatalf("pending = %d, want 1 (deduped)", d.sendQueue.PendingCount())
 	}
 }
+
+// dec 18 2026 (sweep item 8): long-poll outcomes. held empty
+// re-issues at once, short empty (pre-long-poll relay) falls
+// back to the cadence sleep, items drain immediately, and the
+// loop always asks for the full hold.
+func TestOutboxCycleWaitOutcomes(t *testing.T) {
+	d, _, outboxAPI := newTestDaemon(t)
+	d.connectedFn = func() bool { return true }
+	ctx := context.Background()
+
+	// short empty: server did not hold -> cadence fallback
+	if _, outcome := d.outboxCycleWait(ctx, 0.05, 0.05, outboxLongPollSec); outcome != outboxShortEmpty {
+		t.Fatalf("short empty outcome = %v", outcome)
+	}
+
+	// held empty: shrink the threshold, fake holds past it
+	old := outboxHeldThresholdSec
+	outboxHeldThresholdSec = 0.05
+	defer func() { outboxHeldThresholdSec = old }()
+	outboxAPI.outboxHold = 120 * time.Millisecond
+	if _, outcome := d.outboxCycleWait(ctx, 0.05, 0.05, outboxLongPollSec); outcome != outboxHeldEmpty {
+		t.Fatalf("held empty outcome = %v", outcome)
+	}
+	outboxAPI.outboxHold = 0
+
+	// items: outcome + wait requested every time
+	outboxAPI.outboxOnce = true
+	outboxAPI.outbox = []apiclient.OutboxItem{
+		{ID: "lp-1", Channel: "#c", Text: "hi", Kind: "privmsg"},
+	}
+	if _, outcome := d.outboxCycleWait(ctx, 0.05, 0.05, outboxLongPollSec); outcome != outboxItems {
+		t.Fatalf("items outcome = %v", outcome)
+	}
+	outboxAPI.mu.Lock()
+	waits := append([]int(nil), outboxAPI.outboxWaits...)
+	outboxAPI.mu.Unlock()
+	for _, w := range waits {
+		if w != outboxLongPollSec {
+			t.Fatalf("wait requested = %v, want all %d", waits, outboxLongPollSec)
+		}
+	}
+
+	// disconnected: no request issued at all
+	d.connectedFn = func() bool { return false }
+	before := len(waits)
+	if _, outcome := d.outboxCycleWait(ctx, 0.01, 0.05, outboxLongPollSec); outcome != outboxDisconnected {
+		t.Fatalf("disconnected outcome = %v", outcome)
+	}
+	outboxAPI.mu.Lock()
+	after := len(outboxAPI.outboxWaits)
+	outboxAPI.mu.Unlock()
+	if after != before {
+		t.Fatal("request issued while disconnected")
+	}
+}
+
+func TestOutboxLoopLongPollReissuesWithoutCadenceSleep(t *testing.T) {
+	// held-empty cycles must re-issue immediately: with a fake
+	// holding 60ms per cycle, several cycles land well inside
+	// one old idle-cadence interval.
+	d, _, outboxAPI := newTestDaemon(t)
+	d.connectedFn = func() bool { return true }
+	old := outboxHeldThresholdSec
+	outboxHeldThresholdSec = 0.03
+	defer func() { outboxHeldThresholdSec = old }()
+	outboxAPI.outboxHold = 60 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	go d.outboxLoop(ctx)
+	time.Sleep(350 * time.Millisecond)
+	cancel()
+	outboxAPI.mu.Lock()
+	n := len(outboxAPI.outboxWaits)
+	outboxAPI.mu.Unlock()
+	if n < 4 {
+		t.Fatalf("only %d long-poll cycles in 350ms; cadence sleep leaked in", n)
+	}
+}
