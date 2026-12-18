@@ -1,8 +1,11 @@
 # bownser status
 
-updated dec 17 2026 ~17:25 cst (passkey login deployed, brain-only).
+updated dec 18 2026 ~00:36 cst (passkey one-rp audit deployed, brain-only).
 
-- live: go daemon 56bfd25 on ec2 (passkey login alternative,
+- live: go daemon cff5df4 on ec2 (passkey status endpoint; dec 18
+  one-rp audit — hardchats kv verifier retired, client repointed
+  here, brain restart only, holder pid 1272836 unchanged, rollback
+  bownser.bak-56bfd25-pre-status). previously 56bfd25 (passkey login alternative,
   rp hardchats.casuconsulto.click, registry passkeys.json beside
   users.json, nobody enrolled yet — oz enrollment owed; detail
   go/API.md passkey section). previously dc1e16f (brain restarts only,
