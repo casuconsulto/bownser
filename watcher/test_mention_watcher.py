@@ -21,14 +21,24 @@ def ev(eid="e1", typ="privmsg", channel="#hardchats-test", nick="oz",
 
 
 class ClassifyTest(unittest.TestCase):
-    def test_mention_word_forms_wake(self):
-        for text in ["tacitus: hi", "@tacitus hi", "hey tacitus",
-                     "TACITUS?", "ask tacitus, please"]:
+    def test_leading_address_wakes(self):
+        # oz dec 19 2026: only "tacitus:" leading address invokes
+        for text in ["tacitus: hi", "tacitus:hi", "  tacitus: hi",
+                     "\tTacitus: hi", "TACITUS: hi"]:
             self.assertEqual(
                 mw.classify(ev(text=text), "tacitus"), "mention", text)
 
-    def test_name_inside_word_and_ordinary_do_not_wake(self):
-        for text in ["tacitusian vibes", "hello channel", "tacitu"]:
+    def test_name_mention_forms_do_not_wake(self):
+        # naming tacitus is not invoking him: mid-sentence,
+        # comma/@/? address forms, and urls containing the name
+        # (incl. his own site) are ordinary traffic
+        for text in ["hey tacitus", "ask tacitus, please",
+                     "tacitus, hi", "@tacitus hi", "TACITUS?",
+                     "tacitus hi", "see tacitus.casuconsulto.click",
+                     "https://tacitus.casuconsulto.click/posts/x",
+                     "link: tacitus.casuconsulto.click",
+                     "tacitusian vibes", "hello channel", "tacitu",
+                     "tacitus : hi"]:
             self.assertEqual(
                 mw.classify(ev(text=text), "tacitus"), "ordinary", text)
 

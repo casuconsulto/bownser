@@ -4,8 +4,11 @@
 design (dec 16 2026): the daemon publishes tacitus's inbound
 events on pubsub scoped to tacitus's token; this watcher
 subscribes over wss as tacitus and wakes tacitus via bidipoqo
-(origin bownser-mention) on mentions + dms. ordinary traffic
-buffers as context and never wakes alone. it lives on the vm,
+(origin bownser-mention) on mentions + dms. a channel mention
+is only a leading address ("tacitus:" at message start, oz
+dec 19 2026); naming tacitus mid-sentence or linking his
+site is ordinary traffic. dms to tacitus invoke directly.
+ordinary traffic buffers as context and never wakes alone. it lives on the vm,
 not the box/daemon, because the bidipoqo spool + publisher key
 live here and the whole point of f30 is the bidipoqo-submit
 path leaving bownser.
@@ -86,7 +89,16 @@ def classify(ev, self_nick):
     if text.strip() == "/ai is deprecated — mentioning tacitus instead":
         return "ignore"  # shim notice; the mention line wakes
     if channel[:1] in ("#", "&"):
-        pattern = r"(?<![A-Za-z0-9_-])%s(?![A-Za-z0-9_-])" % re.escape(self_nick)
+        # channel wake predicate (oz dec 19 2026): only a
+        # leading address invokes — message starts (after
+        # optional whitespace) with "<nick>:", case-insensitive.
+        # merely naming tacitus mid-sentence, "tacitus," /
+        # "@tacitus" / "tacitus?" forms, and urls containing the
+        # name (tacitus.casuconsulto.click links) are ordinary
+        # traffic: buffered as context, never a wake. narrow on
+        # purpose; oz said "tacitus:" specifically. the /ai
+        # shim's mention line is already "<nick>: <prompt>".
+        pattern = r"^\s*%s:" % re.escape(self_nick)
         return "mention" if re.search(pattern, text, re.I) else "ordinary"
     # dm: conversation is the peer nick
     if typ == "notice" or nick.lower() in SERVICE_NICKS or not nick:

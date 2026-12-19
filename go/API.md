@@ -448,8 +448,12 @@ counters. first boot seeds from /recent without waking;
 stale (>1h) mentions counted skipped. before submit, the
 bidipoqo payload dir is scanned for the event-id marker so a
 crash after spool submit cannot double-wake (spool
-authoritative). mentions (word-boundary name in channel
-privmsg/action/notice) + dms (non-service) queue a wake;
+authoritative). mentions (leading address only: channel
+privmsg/action/notice starting with `tacitus:` after optional
+whitespace, case-insensitive — oz dec 19 2026; naming tacitus
+mid-sentence, `tacitus,`/`@tacitus` forms, and urls containing
+the name incl. tacitus.casuconsulto.click are ordinary) + dms
+(non-service) queue a wake;
 ordinary traffic buffers + counts, never wakes alone; the
 /ai shim notice line is explicitly ignored (one /ai, one
 wake). wake = bidipoqo submit origin `bownser-mention`
