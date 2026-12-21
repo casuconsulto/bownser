@@ -1,8 +1,18 @@
 # bownser status
 
-updated dec 18 2026 ~12:05 cst (outbox long-poll deployed, brain-only).
+updated dec 20 2026 ~23:59 cst (passkey cross-device shape deployed, brain-only).
 
-- live: go daemon fdce0f6 on ec2 (outbox long-poll push,
+- live: go daemon 293eca4 on ec2 (passkey cross-device shape,
+  oz dec 20 rule one credential everywhere: new enrollments rp
+  casuconsulto.click apex + residentKey required + transports
+  [internal, hybrid] end-to-end; the one enrolled credential is
+  legacy hardchats-rp, so login options stay on that rp with
+  transports + count 1/legacy 1 until one synced apex enrollment
+  from the phone flips them automatically — verified live;
+  status/enroll unauth 401; brain restart only, holder pid
+  1322877 unchanged, rollback
+  bownser.bak-fdce0f6-pre-passkey-shape; detail go/API.md
+  passkey section). previously fdce0f6 on ec2 (outbox long-poll push,
   dec 18 sweep item 8: GET /outbox?wait=25 held by relay sqlite
   store, cadence fallback for short-answering hosts; brain
   restart only, holder pid 1272836 unchanged, rollback
