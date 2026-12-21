@@ -389,7 +389,7 @@ func TestPasskeyLoginRefusals(t *testing.T) {
 			return a.assertionCustom(t, c, defaultPasskeyOrigin, flagUV, defaultPasskeyRPID)
 		}},
 		{"wrong rp id hash", func(c []byte) assertion {
-			return a.assertionCustom(t, c, defaultPasskeyOrigin, flagUP|flagUV, "casuconsulto.click")
+			return a.assertionCustom(t, c, defaultPasskeyOrigin, flagUP|flagUV, legacyPasskeyRPID)
 		}},
 		{"unknown credential", func(c []byte) assertion {
 			other := newTestAuthenticator(t, coseAlgES256)
@@ -535,5 +535,205 @@ func TestPasskeyStatus(t *testing.T) {
 	code, body = get(token)
 	if code != 200 || body["count"] != float64(1) || body["user"] != "oz" {
 		t.Fatalf("status enrolled: %d %v", code, body)
+	}
+}
+
+// --- dec 20 2026 cross-device shape (oz: one credential
+// everywhere — apex rp, residentKey required, transports
+// [internal, hybrid] end-to-end, legacy-rp compat) -------------
+
+func descriptorTransports(t *testing.T, v any) []string {
+	t.Helper()
+	list, _ := v.([]any)
+	if len(list) != 1 {
+		t.Fatalf("descriptors %v, want 1", v)
+	}
+	raw, _ := list[0].(map[string]any)["transports"].([]any)
+	out := []string{}
+	for _, x := range raw {
+		out = append(out, x.(string))
+	}
+	return out
+}
+
+func TestPasskeyCrossDeviceShape(t *testing.T) {
+	if defaultPasskeyRPID != "casuconsulto.click" {
+		t.Fatalf("default rp %q, want apex", defaultPasskeyRPID)
+	}
+	base, registry := passkeyServer(t)
+	a := newTestAuthenticator(t, coseAlgES256)
+
+	// enroll options: apex rp, residentKey required (not
+	// preferred), require_resident_key true.
+	code, opts := postPasskeyJSON(t, base+"/auth/passkey/enroll/options", "",
+		map[string]any{"passcode": "correct horse"})
+	if code != 200 || opts["rp_id"] != "casuconsulto.click" {
+		t.Fatalf("enroll options: %d %v", code, opts)
+	}
+	sel, _ := opts["authenticator_selection"].(map[string]any)
+	if sel["resident_key"] != "required" || sel["require_resident_key"] != true {
+		t.Fatalf("authenticator_selection %v, want resident required", sel)
+	}
+	challenge, _ := b64urlDecode(opts["challenge"].(string))
+	att := a.attestation(t, challenge, "none")
+	code, body := postPasskeyJSON(t, base+"/auth/passkey/enroll", "", map[string]any{
+		"credential_id":      att.CredentialID,
+		"attestation_object": att.AttestationObject,
+		"client_data_json":   att.ClientDataJSON,
+		"passcode":           "correct horse",
+		// reported transports preserved; junk filtered; the
+		// cross-device pair unioned in regardless.
+		"transports": []string{"usb", "carrier-pigeon"},
+	})
+	if code != 200 || body["ok"] != true {
+		t.Fatalf("enroll: %d %v", code, body)
+	}
+	data, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reg passkeyRegistry
+	if err := json.Unmarshal(data, &reg); err != nil || len(reg.Credentials) != 1 {
+		t.Fatalf("registry: %v %+v", err, reg)
+	}
+	cred := reg.Credentials[0]
+	if cred.RPID != "casuconsulto.click" {
+		t.Fatalf("stored rp_id %q, want apex", cred.RPID)
+	}
+	if got := strings.Join(cred.Transports, ","); got != "internal,hybrid,usb" {
+		t.Fatalf("stored transports %q, want internal,hybrid,usb", got)
+	}
+
+	// login options: apex rp, descriptor transports preserved,
+	// counts honest.
+	_, loginOpts := loginOptions(t, base)
+	if got := strings.Join(descriptorTransports(t, loginOpts["allow_credentials"]), ","); got != "internal,hybrid,usb" {
+		t.Fatalf("allow transports %q", got)
+	}
+	if loginOpts["count"] != float64(1) || loginOpts["legacy_count"] != float64(0) {
+		t.Fatalf("counts %v/%v", loginOpts["count"], loginOpts["legacy_count"])
+	}
+
+	// exclude_credentials on re-enroll carry transports too.
+	code, opts = postPasskeyJSON(t, base+"/auth/passkey/enroll/options", "",
+		map[string]any{"passcode": "correct horse"})
+	if code != 200 {
+		t.Fatalf("re-enroll options: %d", code)
+	}
+	if got := strings.Join(descriptorTransports(t, opts["exclude_credentials"]), ","); got != "internal,hybrid,usb" {
+		t.Fatalf("exclude transports %q", got)
+	}
+}
+
+// a credential enrolled before the apex migration (no rp_id /
+// transports in the registry, bound to the legacy hardchats rp)
+// keeps working: login options stay on the legacy rp with
+// [internal, hybrid] descriptors until an apex credential
+// exists, then flip to the apex — and the legacy assertion
+// still verifies after the flip (cached old client).
+func TestPasskeyLegacyRPCompat(t *testing.T) {
+	registry := filepath.Join(t.TempDir(), "passkeys.json")
+	mkServer := func() string {
+		return testServer(t, func(o *Options) {
+			o.PasskeyFile = registry
+			o.AuthLimitPerMinute = 1000
+		}).URL
+	}
+	// enroll under the apex, then rewrite the registry to the
+	// pre-migration shape (strip rp_id + transports).
+	base := mkServer()
+	legacy := newTestAuthenticator(t, coseAlgES256)
+	enroll(t, base, legacy, "none")
+	data, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reg passkeyRegistry
+	if err := json.Unmarshal(data, &reg); err != nil {
+		t.Fatal(err)
+	}
+	reg.Credentials[0].RPID = ""
+	reg.Credentials[0].Transports = nil
+	data, _ = json.Marshal(reg)
+	if err := os.WriteFile(registry, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// fresh server over the legacy registry: login options stay
+	// on the legacy rp (compat), transports assumed, counts say so.
+	base = mkServer()
+	code, opts := postPasskeyJSON(t, base+"/auth/passkey/options", "", map[string]any{})
+	if code != 200 || opts["rp_id"] != legacyPasskeyRPID {
+		t.Fatalf("legacy login options: %d rp %v", code, opts["rp_id"])
+	}
+	if got := strings.Join(descriptorTransports(t, opts["allow_credentials"]), ","); got != "internal,hybrid" {
+		t.Fatalf("legacy allow transports %q, want internal,hybrid", got)
+	}
+	if opts["count"] != float64(1) || opts["legacy_count"] != float64(1) {
+		t.Fatalf("legacy counts %v/%v", opts["count"], opts["legacy_count"])
+	}
+	challenge, _ := b64urlDecode(opts["challenge"].(string))
+	assert := legacy.assertionCustom(t, challenge, defaultPasskeyOrigin,
+		flagUP|flagUV, legacyPasskeyRPID)
+	if code, body := postPasskeyJSON(t, base+"/auth/passkey", "", assert); code != 200 || body["ok"] != true {
+		t.Fatalf("legacy login: %d %v", code, body)
+	}
+
+	// the one synced apex enrollment flips login options to the
+	// apex; the legacy credential leaves allow_credentials but
+	// its assertion still verifies (old cached client).
+	apex := newTestAuthenticator(t, coseAlgES256)
+	enroll(t, base, apex, "none")
+	_, opts = loginOptions(t, base) // asserts rp_id == apex
+	if opts["count"] != float64(2) || opts["legacy_count"] != float64(1) {
+		t.Fatalf("post-flip counts %v/%v", opts["count"], opts["legacy_count"])
+	}
+	allow, _ := opts["allow_credentials"].([]any)
+	if len(allow) != 1 {
+		t.Fatalf("post-flip allow %v, want apex cred only", allow)
+	}
+	challenge, _ = b64urlDecode(opts["challenge"].(string))
+	assert = legacy.assertionCustom(t, challenge, defaultPasskeyOrigin,
+		flagUP|flagUV, legacyPasskeyRPID)
+	if code, body := postPasskeyJSON(t, base+"/auth/passkey", "", assert); code != 200 || body["ok"] != true {
+		t.Fatalf("legacy login after flip: %d %v", code, body)
+	}
+	// status reports the legacy remainder for honest ui copy.
+	token := authToken(t, base)
+	req, _ := http.NewRequest("GET", base+"/auth/passkey/status", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var status map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&status)
+	if status["count"] != float64(2) || status["legacy_count"] != float64(1) ||
+		status["rp_id"] != "casuconsulto.click" {
+		t.Fatalf("status %v", status)
+	}
+}
+
+// the apex rp makes the preview page host a valid ceremony
+// origin; sibling subdomains that are not hardchats page hosts
+// still refuse.
+func TestPasskeyPreviewOrigin(t *testing.T) {
+	base, _ := passkeyServer(t)
+	a := newTestAuthenticator(t, coseAlgES256)
+	enroll(t, base, a, "none")
+	challenge, _ := loginOptions(t, base)
+	assert := a.assertionCustom(t, challenge,
+		"https://hardchats.preview.casuconsulto.click",
+		flagUP|flagUV, defaultPasskeyRPID)
+	if code, body := postPasskeyJSON(t, base+"/auth/passkey", "", assert); code != 200 || body["ok"] != true {
+		t.Fatalf("preview-origin login: %d %v", code, body)
+	}
+	challenge, _ = loginOptions(t, base)
+	assert = a.assertionCustom(t, challenge,
+		"https://dashboard.casuconsulto.click",
+		flagUP|flagUV, defaultPasskeyRPID)
+	if code, _ := postPasskeyJSON(t, base+"/auth/passkey", "", assert); code != 401 {
+		t.Fatalf("sibling-origin login: %d, want 401", code)
 	}
 }

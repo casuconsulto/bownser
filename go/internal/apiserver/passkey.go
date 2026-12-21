@@ -7,7 +7,8 @@ package apiserver
 // /bownser prefix (stripped before this handler):
 //
 //	POST /auth/passkey/options        -> {challenge, rp_id,
-//	                                     allow_credentials, timeout}
+//	                                     allow_credentials, timeout,
+//	                                     count, legacy_count}
 //	POST /auth/passkey                -> same session response as
 //	                                     POST /auth
 //	POST /auth/passkey/enroll/options -> creation options
@@ -61,6 +62,23 @@ type passkeyCredential struct {
 	SignCount    uint32   `json:"sign_count"`
 	CreatedAt    string   `json:"created_at"`
 	LastUsedAt   string   `json:"last_used_at,omitempty"`
+	// RPID is the rp the credential was enrolled under (apex
+	// casuconsulto.click since dec 20 2026). absent = enrolled
+	// before the apex migration, under legacyPasskeyRPID; a
+	// credential can only answer ceremonies for its own rp.
+	RPID string `json:"rp_id,omitempty"`
+	// Transports as reported at enrollment, unioned with
+	// [internal, hybrid]; absent on legacy entries, where the
+	// pair is assumed so cross-device is still offered.
+	Transports []string `json:"transports,omitempty"`
+}
+
+// credRPID is the rp a stored credential answers for.
+func credRPID(c *passkeyCredential) string {
+	if c.RPID != "" {
+		return c.RPID
+	}
+	return legacyPasskeyRPID
 }
 
 type passkeyRegistry struct {
@@ -250,11 +268,39 @@ func (s *Server) passkeyRPID() string {
 	return defaultPasskeyRPID
 }
 
-func (s *Server) passkeyOrigin() string {
+// passkeyOrigins is the accepted page-origin set: the env
+// override alone when set (dev), else prod + preview hardchats.
+func (s *Server) passkeyOrigins() []string {
 	if s.opts.PasskeyOrigin != "" {
-		return s.opts.PasskeyOrigin
+		return []string{s.opts.PasskeyOrigin}
 	}
-	return defaultPasskeyOrigin
+	return defaultPasskeyOrigins
+}
+
+// loginRPID picks the rp login options advertise. new
+// enrollments bind to the apex (passkeyRPID), but a credential
+// enrolled under the legacy hardchats rp cannot answer an apex
+// ceremony — flipping rp_id while only legacy credentials exist
+// would break the one working passkey and force re-enroll. so:
+// apex as soon as any apex credential is enrolled, legacy until
+// then. the flip is automatic on the first apex enrollment
+// (the one synced phone enrollment the ui copy asks for), and
+// legacy assertions keep verifying either way (handlePasskeyLogin
+// checks the credential's own rp), so a cached old client still
+// logs in after the flip.
+func (s *Server) loginRPID(creds []*passkeyCredential) string {
+	apex := s.passkeyRPID()
+	legacy := false
+	for _, c := range creds {
+		if credRPID(c) == apex {
+			return apex
+		}
+		legacy = true
+	}
+	if legacy && apex != legacyPasskeyRPID {
+		return legacyPasskeyRPID
+	}
+	return apex
 }
 
 // passkeyReady reports whether passkey login can run at all:
@@ -268,14 +314,23 @@ func (s *Server) passkeyReady(w http.ResponseWriter) bool {
 	return true
 }
 
-func credentialDescriptors(creds []*passkeyCredential, onlyUser string) []map[string]any {
+// credentialDescriptors renders webauthn descriptors for creds
+// matching onlyUser ("" = all) and rpID ("" = all). transports
+// always carry [internal, hybrid] (normalizeTransports), stored
+// extras preserved — dropping hybrid is what hid the phone-qr
+// path from desktop ceremonies.
+func credentialDescriptors(creds []*passkeyCredential, onlyUser, rpID string) []map[string]any {
 	out := []map[string]any{}
 	for _, c := range creds {
 		if onlyUser != "" && c.User != onlyUser {
 			continue
 		}
+		if rpID != "" && credRPID(c) != rpID {
+			continue
+		}
 		out = append(out, map[string]any{
 			"id": c.CredentialID, "type": "public-key",
+			"transports": normalizeTransports(c.Transports),
 		})
 	}
 	return out
@@ -299,13 +354,26 @@ func (s *Server) handlePasskeyOptions(w http.ResponseWriter, r *http.Request) {
 		s.passkeyStoreError(w, err)
 		return
 	}
+	rpID := s.loginRPID(creds)
+	legacy := 0
+	for _, c := range creds {
+		if credRPID(c) != s.passkeyRPID() {
+			legacy++
+		}
+	}
 	writeJSON(w, 200, map[string]any{
 		"ok":                true,
 		"challenge":         b64urlEncode(challenge),
-		"rp_id":             s.passkeyRPID(),
-		"allow_credentials": credentialDescriptors(creds, ""),
+		"rp_id":             rpID,
+		"allow_credentials": credentialDescriptors(creds, "", rpID),
 		"timeout":           passkeyTimeoutMS,
 		"user_verification": "required",
+		// count/legacy_count let the ui say honestly whether the
+		// enrolled passkey is the synced apex shape or the old
+		// platform-bound one (ids are already listed above, so
+		// the counts disclose nothing new).
+		"count":        len(creds),
+		"legacy_count": legacy,
 	})
 }
 
@@ -343,8 +411,10 @@ func (s *Server) handlePasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
+	// verify against the credential's own rp: apex for new
+	// enrollments, legacy for pre-migration ones (compat).
 	signCount, err := verifyAssertion(cred.Key, body, challenge,
-		s.passkeyRPID(), s.passkeyOrigin())
+		credRPID(cred), s.passkeyOrigins())
 	if err != nil {
 		if s.opts.Logf != nil {
 			s.opts.Logf("api: passkey assertion refused for %s: %v", cred.User, err)
@@ -423,7 +493,7 @@ func (s *Server) handlePasskeyEnrollOptions(w http.ResponseWriter, r *http.Reque
 		"ok":        true,
 		"challenge": b64urlEncode(challenge),
 		"rp_id":     s.passkeyRPID(),
-		"rp":        map[string]any{"id": s.passkeyRPID(), "name": "hardchats"},
+		"rp":        map[string]any{"id": s.passkeyRPID(), "name": "casuconsulto.click"},
 		"user": map[string]any{
 			"id":           base64.RawURLEncoding.EncodeToString([]byte(user)),
 			"name":         user,
@@ -434,12 +504,20 @@ func (s *Server) handlePasskeyEnrollOptions(w http.ResponseWriter, r *http.Reque
 			{"type": "public-key", "alg": coseAlgEdDSA},
 			{"type": "public-key", "alg": coseAlgRS256},
 		},
-		"timeout":             passkeyTimeoutMS,
-		"attestation":         "none",
-		"exclude_credentials": credentialDescriptors(creds, user),
+		"timeout":     passkeyTimeoutMS,
+		"attestation": "none",
+		// exclude only apex-rp credentials: a legacy credential
+		// must not block creating its apex replacement on the
+		// same authenticator.
+		"exclude_credentials": credentialDescriptors(creds, user, s.passkeyRPID()),
 		"authenticator_selection": map[string]any{
-			"resident_key":      "preferred",
-			"user_verification": "required",
+			// required, not preferred (oz dec 20 2026):
+			// discoverable/synced is the whole point; a
+			// non-discoverable credential cannot sync or be
+			// found cross-device.
+			"resident_key":         "required",
+			"require_resident_key": true,
+			"user_verification":    "required",
 		},
 	})
 }
@@ -451,6 +529,9 @@ func (s *Server) handlePasskeyEnroll(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		attestation
 		Passcode string `json:"passcode"`
+		// Transports from cred.response.getTransports(), preserved
+		// into the registry and back out in descriptors.
+		Transports []string `json:"transports"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 	if dec.Decode(&body) != nil || body.CredentialID == "" {
@@ -468,7 +549,7 @@ func (s *Server) handlePasskeyEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	credID, key, signCount, err := verifyAttestation(body.attestation,
-		challenge, s.passkeyRPID(), s.passkeyOrigin())
+		challenge, s.passkeyRPID(), s.passkeyOrigins())
 	if err != nil {
 		if s.opts.Logf != nil {
 			s.opts.Logf("api: passkey attestation refused for %s: %v", user, err)
@@ -493,8 +574,10 @@ func (s *Server) handlePasskeyEnroll(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// same user re-enrolling the same credential:
-			// refresh key + counter in place.
+			// refresh key + counter + rp/transports in place.
 			c.Key, c.SignCount = key, signCount
+			c.RPID = s.passkeyRPID()
+			c.Transports = normalizeTransports(body.Transports)
 			if err := p.saveLocked(); err != nil {
 				s.passkeyStoreError(w, err)
 				return
@@ -512,6 +595,7 @@ func (s *Server) handlePasskeyEnroll(w http.ResponseWriter, r *http.Request) {
 	p.creds = append(p.creds, &passkeyCredential{
 		CredentialID: credIDB64, User: user, Key: key,
 		SignCount: signCount, CreatedAt: now,
+		RPID: s.passkeyRPID(), Transports: normalizeTransports(body.Transports),
 	})
 	if err := p.saveLocked(); err != nil {
 		p.creds = p.creds[:len(p.creds)-1]
@@ -549,11 +633,14 @@ func (s *Server) handlePasskeyStatus(w http.ResponseWriter, r *http.Request) {
 	p := s.passkeys
 	p.mu.Lock()
 	err := p.loadLocked()
-	count := 0
+	count, legacy := 0, 0
 	if err == nil {
 		for _, c := range p.creds {
 			if c.User == user {
 				count++
+				if credRPID(c) != s.passkeyRPID() {
+					legacy++
+				}
 			}
 		}
 	}
@@ -563,7 +650,7 @@ func (s *Server) handlePasskeyStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"ok": true, "count": count, "user": user,
-		"rp_id": s.passkeyRPID(),
+		"ok": true, "count": count, "legacy_count": legacy,
+		"user": user, "rp_id": s.passkeyRPID(),
 	})
 }

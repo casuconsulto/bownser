@@ -182,10 +182,10 @@ type Options struct {
 	SessionUser string
 	// passkey login (passkey.go): PasskeyFile is the credential
 	// registry path (beside the users file); empty = passkey
-	// endpoints 503, passcode unaffected. PasskeyRPID /
-	// PasskeyOrigin default to the hardchats page host (see
-	// webauthn.go for why rp_id is the page host, not the api
-	// host); overrides exist for dev only.
+	// endpoints 503, passcode unaffected. PasskeyRPID defaults
+	// to the apex casuconsulto.click (oz dec 20 2026; see
+	// webauthn.go), PasskeyOrigin to the hardchats page hosts;
+	// overrides exist for dev only.
 	PasskeyFile   string
 	PasskeyRPID   string
 	PasskeyOrigin string

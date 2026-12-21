@@ -66,9 +66,11 @@ type Config struct {
 	APITrustProxy bool   // BOWNSER_API_TRUST_PROXY
 	// passkey login (dec 17 2026): credential registry beside the
 	// users file by default (PasskeyRegistryPath); "off" disables
-	// passkey login, passcode unaffected. rp id / origin default
-	// to the hardchats page host in apiserver; env overrides are
-	// for dev only (changing rp id orphans enrolled keys).
+	// passkey login, passcode unaffected. rp id defaults to the
+	// apex casuconsulto.click in apiserver (oz dec 20 2026, one
+	// credential everywhere; legacy hardchats-rp credentials keep
+	// verifying until an apex one exists); env overrides are for
+	// dev only (changing rp id orphans enrolled keys).
 	PasskeyFile   string // BOWNSER_PASSKEY_FILE
 	PasskeyRPID   string // BOWNSER_PASSKEY_RP_ID
 	PasskeyOrigin string // BOWNSER_PASSKEY_ORIGIN

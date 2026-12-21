@@ -22,20 +22,28 @@ import (
 // hand-rolled stdlib implementation (rp approve); the checks are
 // not weakened, only the rp binding is parameterized:
 //
-//   - rp_id / origin: the hardchats page lives on
-//     hardchats.casuconsulto.click while this api lives on
-//     api.casuconsulto.click/bownser, so rp_id cannot be the api
-//     host (webauthn requires rp_id to be a registrable-domain
-//     suffix of the PAGE origin). chosen: rp_id =
-//     hardchats.casuconsulto.click, origin =
-//     https://hardchats.casuconsulto.click — the narrowest binding,
-//     same reasoning as local-agent's approve host: with the apex
-//     casuconsulto.click any sibling subdomain could drive a signing
-//     ceremony for these credentials. cost, accepted: the preview
-//     host (hardchats.preview.casuconsulto.click) cannot use
-//     passkeys — passcode stays the fallback there — and moving the
-//     page host means re-enrolling. BOWNSER_PASSKEY_RP_ID /
-//     BOWNSER_PASSKEY_ORIGIN override for dev, never silently.
+//   - rp_id / origin: oz rule dec 20 2026 — passkeys are one
+//     credential everywhere: rp_id = the apex casuconsulto.click
+//     (a registrable-domain suffix of every casuconsulto.click
+//     page origin), residentKey required (discoverable/synced),
+//     transports [internal, hybrid] preserved end-to-end so a
+//     desktop ceremony always offers the phone-qr cross-device
+//     path. this supersedes the dec 17 narrowest-binding choice
+//     (rp_id = hardchats.casuconsulto.click); credentials enrolled
+//     under that rp cannot answer an apex ceremony, so the
+//     registry records each credential's rp_id (absent = legacy
+//     hardchats rp) and passkey.go keeps login on the legacy rp
+//     until an apex credential exists, then flips — no breakage,
+//     no forced re-enroll, and a platform-bound desktop passkey
+//     that never synced still needs one synced enrollment from
+//     the phone before it can appear there. accepted origins are
+//     the two hardchats page hosts (prod + preview; the apex rp
+//     makes preview ceremonies possible at last). the registry
+//     stays beside users.json on this host — a store shared with
+//     the other casuconsulto.click surfaces is not reachable from
+//     here, so this surface carries the same options shape
+//     instead. BOWNSER_PASSKEY_RP_ID / BOWNSER_PASSKEY_ORIGIN
+//     override for dev, never silently.
 //   - clientDataJSON: type matches the ceremony, challenge decodes
 //     to exactly the expected challenge, origin exact, crossOrigin
 //     false or absent.
@@ -51,9 +59,56 @@ import (
 //     attestation PKI.
 
 const (
-	defaultPasskeyRPID   = "hardchats.casuconsulto.click"
+	// defaultPasskeyRPID is the apex: every new enrollment binds
+	// here (oz dec 20 2026, one credential everywhere).
+	defaultPasskeyRPID = "casuconsulto.click"
+	// legacyPasskeyRPID is the pre-dec-20 narrow binding. registry
+	// entries without an rp_id were enrolled under it; they keep
+	// verifying (and keep login options on this rp) until an apex
+	// credential exists. see passkey.go loginRPID.
+	legacyPasskeyRPID = "hardchats.casuconsulto.click"
+	// defaultPasskeyOrigin is the prod hardchats page origin;
+	// defaultPasskeyOrigins is the full accepted set (prod +
+	// preview page hosts, both suffixes of the apex rp).
 	defaultPasskeyOrigin = "https://hardchats.casuconsulto.click"
 )
+
+var defaultPasskeyOrigins = []string{
+	"https://hardchats.casuconsulto.click",
+	"https://hardchats.preview.casuconsulto.click",
+}
+
+// passkeyTransports is the cross-device pair every descriptor
+// carries (oz dec 20 2026): internal = this device, hybrid =
+// phone qr / cable. dropping hybrid is why a desktop-enrolled
+// passkey never showed as a phone option.
+var passkeyTransports = []string{"internal", "hybrid"}
+
+// normalizeTransports unions reported transports with the
+// cross-device pair, keeping only known webauthn transport names
+// so a client cannot stuff arbitrary strings into the registry
+// or back out through descriptors.
+func normalizeTransports(reported []string) []string {
+	out := append([]string{}, passkeyTransports...)
+	for _, t := range reported {
+		switch t {
+		case "usb", "nfc", "ble", "internal", "hybrid", "smart-card":
+		default:
+			continue
+		}
+		found := false
+		for _, have := range out {
+			if have == t {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, t)
+		}
+	}
+	return out
+}
 
 // COSE algorithm identifiers accepted for approver keys.
 const (
@@ -228,7 +283,7 @@ type clientData struct {
 	CrossOrigin *bool  `json:"crossOrigin,omitempty"`
 }
 
-func verifyClientData(raw []byte, wantType string, wantChallenge []byte, wantOrigin string) error {
+func verifyClientData(raw []byte, wantType string, wantChallenge []byte, wantOrigins []string) error {
 	if len(raw) == 0 || len(raw) > 16<<10 {
 		return errors.New("clientDataJSON missing or oversized")
 	}
@@ -246,8 +301,15 @@ func verifyClientData(raw []byte, wantType string, wantChallenge []byte, wantOri
 	if subtle.ConstantTimeCompare(got, wantChallenge) != 1 {
 		return errors.New("clientDataJSON challenge does not match the expected challenge")
 	}
-	if cd.Origin != wantOrigin {
-		return fmt.Errorf("clientDataJSON origin %q, want exactly %q", cd.Origin, wantOrigin)
+	originOK := false
+	for _, want := range wantOrigins {
+		if cd.Origin == want {
+			originOK = true
+			break
+		}
+	}
+	if !originOK {
+		return fmt.Errorf("clientDataJSON origin %q, want one of %q", cd.Origin, wantOrigins)
 	}
 	if cd.CrossOrigin != nil && *cd.CrossOrigin {
 		return errors.New("clientDataJSON crossOrigin=true refused")
@@ -358,7 +420,7 @@ type assertion struct {
 // expected challenge. returns the authenticator signCount for clone
 // detection. the caller owns challenge derivation, key lookup, and nonce
 // burning; this function owns the cryptography and the origin binding.
-func verifyAssertion(key *coseKey, a assertion, wantChallenge []byte, rpID, origin string) (uint32, error) {
+func verifyAssertion(key *coseKey, a assertion, wantChallenge []byte, rpID string, origins []string) (uint32, error) {
 	authData, err := b64urlDecode(a.AuthenticatorData)
 	if err != nil {
 		return 0, fmt.Errorf("authenticator_data is not base64url: %w", err)
@@ -371,7 +433,7 @@ func verifyAssertion(key *coseKey, a assertion, wantChallenge []byte, rpID, orig
 	if err != nil {
 		return 0, fmt.Errorf("signature is not base64url: %w", err)
 	}
-	if err := verifyClientData(clientData, "webauthn.get", wantChallenge, origin); err != nil {
+	if err := verifyClientData(clientData, "webauthn.get", wantChallenge, origins); err != nil {
 		return 0, err
 	}
 	ad, err := parseAuthenticatorData(authData, false, rpID)
@@ -400,7 +462,7 @@ type attestation struct {
 // validation is deliberately not implemented, because enrollment trust
 // comes from the local ceremony, and a half-checked chain would be worse
 // than none.
-func verifyAttestation(att attestation, wantChallenge []byte, rpID, origin string) (credentialID []byte, key *coseKey, signCount uint32, err error) {
+func verifyAttestation(att attestation, wantChallenge []byte, rpID string, origins []string) (credentialID []byte, key *coseKey, signCount uint32, err error) {
 	objRaw, err := b64urlDecode(att.AttestationObject)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("attestation_object is not base64url: %w", err)
@@ -409,7 +471,7 @@ func verifyAttestation(att attestation, wantChallenge []byte, rpID, origin strin
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("client_data_json is not base64url: %w", err)
 	}
-	if err := verifyClientData(clientData, "webauthn.create", wantChallenge, origin); err != nil {
+	if err := verifyClientData(clientData, "webauthn.create", wantChallenge, origins); err != nil {
 		return nil, nil, 0, err
 	}
 	objVal, err := decodeCBOR(objRaw)
@@ -477,4 +539,3 @@ func verifyAttestation(att attestation, wantChallenge []byte, rpID, origin strin
 	}
 	return ad.credentialID, ad.coseKey, ad.signCount, nil
 }
-
