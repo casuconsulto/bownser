@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/apiclient"
-	"github.com/ozmos343/bownser/go/internal/apiserver"
-	"github.com/ozmos343/bownser/go/internal/channelstate"
-	"github.com/ozmos343/bownser/go/internal/config"
-	"github.com/ozmos343/bownser/go/internal/irc"
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
-	"github.com/ozmos343/bownser/go/internal/sentledger"
+	"github.com/casuconsulto/bownser/go/internal/apiclient"
+	"github.com/casuconsulto/bownser/go/internal/apiserver"
+	"github.com/casuconsulto/bownser/go/internal/channelstate"
+	"github.com/casuconsulto/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/sentledger"
 )
 
 var errForbiddenConversation = errors.New("forbidden: conversation belongs to another user")

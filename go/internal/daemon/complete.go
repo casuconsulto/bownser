@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/complete"
-	"github.com/ozmos343/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/complete"
+	"github.com/casuconsulto/bownser/go/internal/config"
 )
 
 func (d *Daemon) openComplete(cfg config.Config, accounts []config.UserConfig) {

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/irc"
-	"github.com/ozmos343/bownser/go/internal/outboxstore"
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/outboxstore"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 // outbox delivery (dec 18 2026, sweep item 8): long-poll push.

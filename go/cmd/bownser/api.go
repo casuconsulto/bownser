@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/apiserver"
-	"github.com/ozmos343/bownser/go/internal/complete"
-	"github.com/ozmos343/bownser/go/internal/config"
-	"github.com/ozmos343/bownser/go/internal/statestore"
+	"github.com/casuconsulto/bownser/go/internal/apiserver"
+	"github.com/casuconsulto/bownser/go/internal/complete"
+	"github.com/casuconsulto/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/statestore"
 )
 
 // `bownser api`: standalone f20 api server (dev/preview proof and

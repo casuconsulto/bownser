@@ -17,7 +17,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 var modePrefix = map[byte]string{'q': "~", 'a': "&", 'o': "@", 'h': "%", 'v': "+"}

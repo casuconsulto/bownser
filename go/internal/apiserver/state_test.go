@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ozmos343/bownser/go/internal/statestore"
+	"github.com/casuconsulto/bownser/go/internal/statestore"
 )
 
 const layoutDocJSON = `{"v":1,"type_order":["rooms","dms"],

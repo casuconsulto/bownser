@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ozmos343/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/config"
 )
 
 func accountsDaemon(t *testing.T) (*Daemon, string) {

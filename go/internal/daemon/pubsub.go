@@ -6,9 +6,9 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/ozmos343/bownser/go/internal/apiserver"
-	"github.com/ozmos343/bownser/go/internal/irc"
-	"github.com/ozmos343/bownser/go/internal/outboxstore"
+	"github.com/casuconsulto/bownser/go/internal/apiserver"
+	"github.com/casuconsulto/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/outboxstore"
 )
 
 // f21 daemon wiring: pubsub publish points + client command

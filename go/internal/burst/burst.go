@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 // caps on art_lines in a summary event, aligned with the hub's

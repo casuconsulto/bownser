@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 // f24: recent ring + ui conversation list.

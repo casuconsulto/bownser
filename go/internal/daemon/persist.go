@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/outboxstore"
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/outboxstore"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 // f22 daemon wiring: every outbound item (ws publish, kv outbox

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/apiclient"
-	"github.com/ozmos343/bownser/go/internal/channelstate"
-	"github.com/ozmos343/bownser/go/internal/config"
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/apiclient"
+	"github.com/casuconsulto/bownser/go/internal/channelstate"
+	"github.com/casuconsulto/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 type fakeAPI struct {

@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/config"
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 const Proto = 1

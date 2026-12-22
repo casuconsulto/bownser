@@ -10,8 +10,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/ozmos343/bownser/go/internal/apiserver"
-	"github.com/ozmos343/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/apiserver"
+	"github.com/casuconsulto/bownser/go/internal/config"
 )
 
 func (d *Daemon) enabled() bool { return d.enabledFlag.Load() }

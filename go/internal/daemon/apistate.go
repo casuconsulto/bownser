@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ozmos343/bownser/go/internal/apiserver"
+	"github.com/casuconsulto/bownser/go/internal/apiserver"
 )
 
 // daemon as apiserver.State. conversation ids:

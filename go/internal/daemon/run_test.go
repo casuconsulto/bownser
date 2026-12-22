@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/apiclient"
+	"github.com/casuconsulto/bownser/go/internal/apiclient"
 )
 
 type fakeIRCServer struct {

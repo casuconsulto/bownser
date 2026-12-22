@@ -18,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/holder"
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/holder"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 type transport interface {

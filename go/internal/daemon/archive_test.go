@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 func readNDJSON(t *testing.T, dir string) []map[string]any {

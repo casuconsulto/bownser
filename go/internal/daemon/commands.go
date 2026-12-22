@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/irc"
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 // f32 fuller irc command set. one execution shape for both entry

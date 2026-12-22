@@ -12,7 +12,7 @@ package daemon
 import (
 	"strings"
 
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 const aiShimNotice = "/ai is deprecated — mentioning tacitus instead"

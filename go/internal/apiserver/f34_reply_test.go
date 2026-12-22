@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ozmos343/bownser/go/internal/complete"
+	"github.com/casuconsulto/bownser/go/internal/complete"
 )
 
 type replyPromptModel struct {

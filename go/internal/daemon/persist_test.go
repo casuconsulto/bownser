@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/apiclient"
-	"github.com/ozmos343/bownser/go/internal/apiserver"
-	"github.com/ozmos343/bownser/go/internal/config"
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/apiclient"
+	"github.com/casuconsulto/bownser/go/internal/apiserver"
+	"github.com/casuconsulto/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 func daemonInDir(t *testing.T, dir string, tweak func(*config.Config)) (*Daemon, *fakeAPI, *fakeAPI) {

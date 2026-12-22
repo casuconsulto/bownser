@@ -22,9 +22,9 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/ozmos343/bownser/go/internal/config"
-	"github.com/ozmos343/bownser/go/internal/daemon"
-	"github.com/ozmos343/bownser/go/internal/holder"
+	"github.com/casuconsulto/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/daemon"
+	"github.com/casuconsulto/bownser/go/internal/holder"
 )
 
 // version is stamped at build time via -ldflags -X main.version=...

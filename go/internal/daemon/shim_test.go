@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 func shimDaemon(t *testing.T, shimChannels []string) (*Daemon, *fakeAPI, *fakeIRC) {

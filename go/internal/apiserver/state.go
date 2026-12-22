@@ -18,7 +18,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/ozmos343/bownser/go/internal/statestore"
+	"github.com/casuconsulto/bownser/go/internal/statestore"
 )
 
 const defaultStateWriteLimitPerMinute = 60

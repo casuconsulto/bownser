@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ozmos343/bownser/go/internal/sentledger"
+	"github.com/casuconsulto/bownser/go/internal/sentledger"
 )
 
 type fakeUserState struct{}

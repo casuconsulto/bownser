@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/channelstate"
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/channelstate"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 type Options struct {

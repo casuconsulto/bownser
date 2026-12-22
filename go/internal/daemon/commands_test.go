@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/apiserver"
-	"github.com/ozmos343/bownser/go/internal/irc"
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/apiserver"
+	"github.com/casuconsulto/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 // f32: fuller irc command set via control events + slash intercept.

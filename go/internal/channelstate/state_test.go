@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 func ev(typ, channel, nick, target, text string, extra map[string]any) *irc.Event {

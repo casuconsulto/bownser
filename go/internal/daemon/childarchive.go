@@ -18,7 +18,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ozmos343/bownser/go/internal/apiserver"
+	"github.com/casuconsulto/bownser/go/internal/apiserver"
 )
 
 // scan cap: newest files first until this many bytes read. a

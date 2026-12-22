@@ -3,7 +3,7 @@ package daemon
 import (
 	"testing"
 
-	"github.com/ozmos343/bownser/go/internal/config"
+	"github.com/casuconsulto/bownser/go/internal/config"
 )
 
 func TestAPIConversationsNamespaced(t *testing.T) {

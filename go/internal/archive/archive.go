@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/irc"
+	"github.com/casuconsulto/bownser/go/internal/irc"
 )
 
 type Options struct {

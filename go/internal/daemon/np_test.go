@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/apiclient"
-	"github.com/ozmos343/bownser/go/internal/sendqueue"
+	"github.com/casuconsulto/bownser/go/internal/apiclient"
+	"github.com/casuconsulto/bownser/go/internal/sendqueue"
 )
 
 func TestParseNPCommand(t *testing.T) {

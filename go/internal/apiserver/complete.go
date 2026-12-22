@@ -32,7 +32,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ozmos343/bownser/go/internal/complete"
+	"github.com/casuconsulto/bownser/go/internal/complete"
 )
 
 func (s *Server) handleComplete(w http.ResponseWriter, r *http.Request) {
