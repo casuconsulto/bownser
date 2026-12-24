@@ -42,6 +42,46 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual(
                 mw.classify(ev(text=text), "tacitus"), "ordinary", text)
 
+    def test_direct_with_bounds_candidate_tcpdirect_only(self):
+        # oz dec 24 2026: name in #tcpdirect wakes judge-first
+        # candidate; other channels keep dec 19 ordinary.
+        for text in ["hey tacitus", "tacitus, hi", "@tacitus hi",
+                     "what do you think tacitus?",
+                     "WHOS DICK DO I GOTTA SUCK TO GET A CUSTOM "
+                     "VHOST ON HERE tacitus",
+                     "yeah what tacitus said",
+                     "tacitus best new chatter 2026"]:
+            self.assertEqual(mw.classify(
+                ev(channel="#tcpdirect", text=text), "tacitus"),
+                "candidate", text)
+            self.assertEqual(mw.classify(
+                ev(channel="#casuconsulto", text=text), "tacitus"),
+                "ordinary", text)
+        # urls/domains/self/service never candidate
+        for text in ["see tacitus.casuconsulto.click",
+                     "https://x.example/tacitus",
+                     "tacitusian vibes"]:
+            self.assertEqual(mw.classify(
+                ev(channel="#tcpdirect", text=text), "tacitus"),
+                "ordinary", text)
+        self.assertEqual(mw.classify(ev(
+            channel="#tcpdirect", nick="NickServ",
+            text="tacitus is now identified"), "tacitus"), "ignore")
+        # leading address still mention everywhere
+        self.assertEqual(mw.classify(ev(
+            channel="#casuconsulto", text="tacitus: hi"),
+            "tacitus"), "mention")
+
+    def test_candidate_wake_text_judge_first(self):
+        wake = {"kind": "candidate",
+                "conversation": "irc:tacitus:ircd.chat:#tcpdirect",
+                "event": ev(channel="#tcpdirect", nick="nunya",
+                            text="vhost tacitus?")}
+        text = mw.wake_text(wake, [])
+        self.assertIn("direct-with-bounds", text)
+        self.assertIn("ambiguous = done:true", text)
+        self.assertIn("<=500 chars", text)
+
     def test_ai_shim_notice_line_does_not_wake(self):
         # the notice names tacitus; the following mention line
         # is the wake. one /ai = one wake.
