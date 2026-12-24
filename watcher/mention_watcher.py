@@ -78,7 +78,7 @@ SUBMIT_MIN_INTERVAL = 5.0
 # direct-with-bounds scope (oz dec 24 2026): candidate wakes
 # only in these channels; widening is oz's call, not a default.
 DIRECTED_CHANNELS = {"#tcpdirect"}
-CANDIDATE_MAX_PER_HOUR = 6
+CANDIDATE_MAX_PER_HOUR = 12  # oz dec 24 2026: ~one per 5 minutes
 
 
 def log(msg):
