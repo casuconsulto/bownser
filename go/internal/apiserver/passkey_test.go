@@ -557,8 +557,8 @@ func descriptorTransports(t *testing.T, v any) []string {
 }
 
 func TestPasskeyCrossDeviceShape(t *testing.T) {
-	if defaultPasskeyRPID != "casuconsulto.click" {
-		t.Fatalf("default rp %q, want apex", defaultPasskeyRPID)
+	if defaultPasskeyRPID != "hardchats.casuconsulto.click" {
+		t.Fatalf("default rp %q, want per-host", defaultPasskeyRPID)
 	}
 	base, registry := passkeyServer(t)
 	a := newTestAuthenticator(t, coseAlgES256)
@@ -567,7 +567,7 @@ func TestPasskeyCrossDeviceShape(t *testing.T) {
 	// preferred), require_resident_key true.
 	code, opts := postPasskeyJSON(t, base+"/auth/passkey/enroll/options", "",
 		map[string]any{"passcode": "correct horse"})
-	if code != 200 || opts["rp_id"] != "casuconsulto.click" {
+	if code != 200 || opts["rp_id"] != "hardchats.casuconsulto.click" {
 		t.Fatalf("enroll options: %d %v", code, opts)
 	}
 	sel, _ := opts["authenticator_selection"].(map[string]any)
@@ -597,8 +597,8 @@ func TestPasskeyCrossDeviceShape(t *testing.T) {
 		t.Fatalf("registry: %v %+v", err, reg)
 	}
 	cred := reg.Credentials[0]
-	if cred.RPID != "casuconsulto.click" {
-		t.Fatalf("stored rp_id %q, want apex", cred.RPID)
+	if cred.RPID != "hardchats.casuconsulto.click" {
+		t.Fatalf("stored rp_id %q, want per-host", cred.RPID)
 	}
 	if got := strings.Join(cred.Transports, ","); got != "internal,hybrid,usb" {
 		t.Fatalf("stored transports %q, want internal,hybrid,usb", got)
@@ -710,7 +710,7 @@ func TestPasskeyLegacyRPCompat(t *testing.T) {
 	var status map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&status)
 	if status["count"] != float64(2) || status["legacy_count"] != float64(1) ||
-		status["rp_id"] != "casuconsulto.click" {
+		status["rp_id"] != "hardchats.casuconsulto.click" {
 		t.Fatalf("status %v", status)
 	}
 }

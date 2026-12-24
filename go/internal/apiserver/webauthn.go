@@ -59,14 +59,16 @@ import (
 //     attestation PKI.
 
 const (
-	// defaultPasskeyRPID is the apex: every new enrollment binds
-	// here (oz dec 20 2026, one credential everywhere).
-	defaultPasskeyRPID = "casuconsulto.click"
-	// legacyPasskeyRPID is the pre-dec-20 narrow binding. registry
-	// entries without an rp_id were enrolled under it; they keep
-	// verifying (and keep login options on this rp) until an apex
-	// credential exists. see passkey.go loginRPID.
-	legacyPasskeyRPID = "hardchats.casuconsulto.click"
+	// defaultPasskeyRPID is per-host (oz dec 22 ruling, audit
+	// dec 24): every new enrollment binds hardchats host.
+	defaultPasskeyRPID = "hardchats.casuconsulto.click"
+	// legacyPasskeyRPID is the dec-20 apex binding. apex-era
+	// entries keep verifying and keep login options on this rp
+	// until a per-host credential exists. see passkey.go loginRPID.
+	legacyPasskeyRPID = "casuconsulto.click"
+	// absentRPID: entries without rp_id predate dec 20 and were
+	// enrolled under the hardchats host rp.
+	absentRPID = "hardchats.casuconsulto.click"
 	// defaultPasskeyOrigin is the prod hardchats page origin;
 	// defaultPasskeyOrigins is the full accepted set (prod +
 	// preview page hosts, both suffixes of the apex rp).

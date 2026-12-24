@@ -78,7 +78,7 @@ func credRPID(c *passkeyCredential) string {
 	if c.RPID != "" {
 		return c.RPID
 	}
-	return legacyPasskeyRPID
+	return absentRPID
 }
 
 type passkeyRegistry struct {
