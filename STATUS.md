@@ -1,6 +1,12 @@
 # bownser status
 
-updated dec 20 2026 ~23:59 cst (passkey cross-device shape deployed, brain-only).
+updated dec 27 2026 ~17:50 cst (session 30d sliding ttl deployed:
+relay via driver token hardchats-76hwy2btz3wpnnru6a2p437aji verified
+live; brain 293eca4+session-d950d65 brain-restart only, holder pid
+1519100 unchanged, rollback bownser.bak-293eca4-pre-session-ttl.
+main d950d65 / hardchats 99c33f9 pushed; brain built from live
+293eca4 + session cherry-pick so undeployed watcher/passkey-rp
+commits on main did not ride along).
 
 - live: go daemon 293eca4 on ec2 (passkey cross-device shape,
   oz dec 20 rule one credential everywhere: new enrollments rp
