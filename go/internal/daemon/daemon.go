@@ -432,6 +432,18 @@ func (d *Daemon) HandleEvent(ev *irc.Event) error {
 		}
 	}
 
+	// quit/nick carry no channel: capture membership before the
+	// state update removes/renames the nick, so the event can
+	// fan out one row per channel below. channel-less, it was
+	// dropped by kv normalize and skipped by ws/recent/archive
+	// history — joins showed, departures never did.
+	var fanout []string
+	if (ev.Type == "quit" || ev.Type == "nick") && ev.Channel == "" && ev.Nick != "" {
+		d.stateMu.Lock()
+		fanout = d.state.ChannelsFor(ev.Nick)
+		d.stateMu.Unlock()
+	}
+
 	d.stateMu.Lock()
 	d.state.SelfNick = d.client.Nick()
 	changed := d.state.ProcessEvent(ev)
@@ -456,6 +468,17 @@ func (d *Daemon) HandleEvent(ev *irc.Event) error {
 		if reply, _ := ev.Extra["topic_reply"].(bool); reply {
 			return nil
 		}
+	}
+
+	if len(fanout) > 0 {
+		for _, ch := range fanout {
+			clone := *ev
+			clone.Channel = ch
+			clone.ID = ev.ID + "@" + ch
+			d.logNDJSON(&clone)
+			d.burst.IngestEvent(&clone)
+		}
+		return nil
 	}
 
 	// ndjson append: the enriched event, names included, so the

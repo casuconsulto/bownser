@@ -32,7 +32,7 @@ func (d *Daemon) publishEvent(ev *irc.Event) {
 	}
 	conv := conversationForEvent(ev)
 	if conv == "" {
-		return // quit/nick: state only, kv parity (users snapshot carries it)
+		return // channel-less (quit/nick fan out per channel in HandleEvent)
 	}
 	clone := *ev
 	clone.ArtIDs = nil // daemon-internal, as ingest strips it

@@ -173,6 +173,22 @@ func (s *State) Channels() []string {
 	return out
 }
 
+// ChannelsFor returns sorted channels a nick is currently a
+// member of. quit/nick events carry no channel of their own;
+// the daemon fans them out to these so each channel's log shows
+// the departure/rename (dec 27 2026: quits stored channel-less
+// never reached any channel view).
+func (s *State) ChannelsFor(nick string) []string {
+	out := []string{}
+	for ch, users := range s.channels {
+		if _, ok := users[key(nick)]; ok {
+			out = append(out, ch)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // PrefixFor is the role prefix a nick holds right now, or "".
 // the daemon stamps it onto each message at receipt, so the stored
 // row shows the role its author had when written.

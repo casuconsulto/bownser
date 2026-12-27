@@ -1969,13 +1969,22 @@ function resetArchive() {
 function archiveToMessage(a) {
   const artLines = sanitizeArtLines(a.art_lines);
   const burst = Number(a.burst_count);
+  // system rows store raw (join text "", quit/part text = reason);
+  // kv synthesizes display text at ingest, archive scrollback
+  // synthesizes the same here so both seams read identically.
+  let text = a.text || '';
+  if (a.type === 'join') text = 'joined';
+  else if (a.type === 'part') text = text ? `left (${text})` : 'left';
+  else if (a.type === 'quit') text = text ? `quit (${text})` : 'quit';
+  else if (a.type === 'nick') text = (a.target || text) ? `is now known as ${a.target || text}` : 'changed nick';
+  else if (a.type === 'kick') text = a.target ? (text ? `kicked ${a.target} (${text})` : `kicked ${a.target}`) : 'kicked someone';
   return {
     id: a.id,
     ts: Math.round(Number(a.ts) * 1000),
     type: a.type || 'message',
     channel: a.channel,
     nick: a.nick || 'unknown',
-    text: a.text || '',
+    text,
     direction: a.echo ? 'out' : 'in',
     prefix: a.prefix || '',
     is_art: a.is_art === true || artLines.length > 0,

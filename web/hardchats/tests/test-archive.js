@@ -250,6 +250,11 @@ function archiveReply(params, state) {
     ok: true, has_more: false,
     messages: [
       { id: 'a0', ts: NOW - 400, channel: '#tcpdirect', nick: 'amy', text: 'oldest', type: 'message', prefix: '', echo: false },
+      // system rows store raw: join "", part/quit reason only.
+      // scrollback must synthesize display text like kv ingest.
+      { id: 'sj', ts: NOW - 390, channel: '#tcpdirect', nick: 'hughmungus', text: '', type: 'join', prefix: '', echo: false },
+      { id: 'sq', ts: NOW - 380, channel: '#tcpdirect', nick: 'hughmungus', text: 'Ping timeout: 4 minutes', type: 'quit', prefix: '', echo: false },
+      { id: 'sp', ts: NOW - 370, channel: '#tcpdirect', nick: 'dwaan', text: 'bye', type: 'part', prefix: '', echo: false },
     ],
   });
 }
@@ -326,7 +331,7 @@ async function uiTests() {
   bar.querySelector('.archive-btn').click();
   await sleep(30);
   check('ui: second page prepends, has_more=false -> beginning marker, no button',
-    JSON.stringify(rowTexts()) === JSON.stringify(['oldest', 'old one', 'kv one', 'kv two']) &&
+    JSON.stringify(rowTexts()) === JSON.stringify(['oldest', 'joined', 'quit (Ping timeout: 4 minutes)', 'left (bye)', 'old one', 'kv one', 'kv two']) &&
     bar.textContent.includes('beginning of archive') &&
     bar.querySelector('.archive-btn') === null, bar.textContent);
   check('ui: cursor advanced to oldest fetched ts',
