@@ -1,0 +1,16 @@
+[Unit]
+Description=ansi-label — blind labeling of art-model shadow disagreements
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ansi-label
+Environment=ANSI_LABEL_PORT=8035
+Environment=ANSI_LABEL_DATA=/home/ubuntu/ansi-label/data
+EnvironmentFile=/home/ubuntu/ansi-label/.env
+ExecStart=/usr/bin/python3 /home/ubuntu/ansi-label/app.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
