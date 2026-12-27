@@ -30,7 +30,11 @@ const MAX_EVENTS_PER_INGEST = 200;
 const MAX_USERS_PER_CHANNEL = 1000; // nicks kept in a user-list snapshot
 const MAX_LINES_PER_SEND = 20;    // lines one multiline /send may split into
 const MAX_BODY_BYTES = 256 * 1024;
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+// 30 days, sliding: requireUi renews a session with under half
+// its ttl left, so daily use never re-asks the passcode; only
+// 30d idle expires (oz dec 27: daily re-entry was the bug).
+// must match bownser DefaultSessionTTL — one token shape.
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30d
 const ONLINE_MS = 60 * 1000;      // heartbeat fresher than this = online
 const STALE_MS = 5 * 60 * 1000;   // ... than this = stale, else offline
 
@@ -153,18 +157,46 @@ function signSession(exp) {
   return `${payload}.${sig}`;
 }
 
-function verifySession(token) {
-  if (!token || !sessionSecret()) return false;
+// sessionExp returns a valid session token's expiry (ms), else 0.
+function sessionExp(token) {
+  if (!token || !sessionSecret()) return 0;
   const [payload, sig] = String(token).split('.');
-  if (!payload || !sig) return false;
+  if (!payload || !sig) return 0;
   const want = crypto.createHmac('sha256', sessionSecret()).update(payload).digest('base64url');
-  if (!timingSafeEqual(sig, want)) return false;
+  if (!timingSafeEqual(sig, want)) return 0;
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return data.v === 1 && typeof data.exp === 'number' && data.exp > Date.now();
+    return data.v === 1 && typeof data.exp === 'number' && data.exp > Date.now()
+      ? data.exp : 0;
   } catch {
-    return false;
+    return 0;
   }
+}
+
+function verifySession(token) {
+  return sessionExp(token) > 0;
+}
+
+// renewSession slides the ui session: under half the ttl left,
+// mint a fresh full-ttl token — Set-Cookie for cookie clients,
+// X-Session-Token/-Exp headers for bearer clients to persist.
+// a legacy 24h token renews on its first authed request after
+// deploy, so the upgrade itself never re-asks the passcode.
+// call only after auth succeeded; mcp/daemon tokens don't renew.
+function renewSession(req, res) {
+  if (!res || typeof res.setHeader !== 'function') return;
+  const now = Date.now();
+  const cookieExp = sessionExp(parseCookies(req).bouncer_session);
+  const auth = req.headers.authorization || '';
+  const bearerExp = auth.startsWith('Bearer ')
+    ? sessionExp(auth.slice(7).trim()) : 0;
+  const exp = cookieExp || bearerExp;
+  if (!exp || exp - now >= SESSION_TTL_MS / 2) return;
+  const freshExp = now + SESSION_TTL_MS;
+  const token = signSession(freshExp);
+  if (cookieExp) res.setHeader('Set-Cookie', sessionCookie(token, req));
+  res.setHeader('X-Session-Token', token);
+  res.setHeader('X-Session-Exp', String(freshExp));
 }
 
 function sessionCookie(token, req) {
@@ -208,7 +240,7 @@ function authedDaemon(req) {
 }
 
 function requireUi(req, res) {
-  if (authedUi(req)) return true;
+  if (authedUi(req)) { renewSession(req, res); return true; }
   sendError(res, 401, 'unauthorized');
   return false;
 }
@@ -480,7 +512,7 @@ module.exports = {
   UI_CHANNELS_KEY, DEFAULT_CHANNEL,
   kv, kvPipeline, kvConfigured,
   sendJson, sendError, readJson, queryOf,
-  timingSafeEqual, parseCookies, signSession, verifySession,
+  timingSafeEqual, parseCookies, signSession, verifySession, sessionExp, renewSession,
   sessionCookie, clearSessionCookie, isHttps,
   authedUi, authedDaemon, requireUi, requireDaemon, passcodeMatches,
   normalizeChannel, normalizeConversation, isDm, channelKey, usersKey, validNick, cleanText, stripIrcFormatting, normalizeArtLines, newId, normalizeEvent, normalizeUsers, normalizeTs, statusOf,

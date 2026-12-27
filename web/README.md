@@ -376,7 +376,8 @@ where it is the address. switching channel or logging out clears it.
 - **sends are not written to history.** the daemon's ingest of its
   own echo is the single source of truth for the log, so a message
   can never appear twice. the ui shows it as pending meanwhile.
-- **sessions are hmac-signed, 24h, `HttpOnly; SameSite=Strict`.**
+- **sessions are hmac-signed, 30d sliding, `HttpOnly; SameSite=Strict`**
+  (renewed at half-life on any authed request; only 30d idle expires).
   `Secure` is set on https and omitted on plain localhost so
   `vercel dev` still works. the passcode itself is never stored —
   only its sha256 is compared.

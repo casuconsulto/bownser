@@ -582,6 +582,12 @@ auth shapes (names only, values in box .env/users.json 0600):
 - passcode session: `POST /auth {passcode}` -> hmac session
   token (cookie `bouncer_session` or bearer); acts as oz.
   `BOUNCER_UI_PASSCODE_HASH` / `BOUNCER_UI_SECRET` family.
+  session ttl 30d sliding: an authed request with under half
+  the ttl left returns a fresh full-ttl token as `Set-Cookie`
+  plus `X-Session-Token` / `X-Session-Exp` headers — bearer
+  clients (la.irc) persist the header token over their stored
+  one and never re-ask the passcode in daily use; only 30d
+  idle expires. hardchats cookie sessions slide the same way.
 - per-user static bearer: `api_token` in bownser users.json;
   acts as that user only (tacitus pattern,
   `TACITUS_BOWNSER_TOKEN` in casu-mcp env is the twin).

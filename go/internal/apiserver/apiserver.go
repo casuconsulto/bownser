@@ -104,6 +104,11 @@ type SentLedger interface {
 	Query(user, channel, text string, since, until float64) (sentledger.Record, bool, error)
 }
 
+// DefaultSessionTTL is the passcode/passkey session lifetime:
+// 30 days, sliding (see Options.SessionTTL). must match
+// hardchats SESSION_TTL_MS — the two minters share one token shape.
+const DefaultSessionTTL = 30 * 24 * time.Hour
+
 type Options struct {
 	// PasscodeHash is sha256 hex of the ui passcode
 	// (BOUNCER_UI_PASSCODE_HASH). Secret is the hmac session
@@ -120,7 +125,12 @@ type Options struct {
 	// neither the passcode session nor machine/per-user tokens.
 	MCPToken string
 	State    State
-	// SessionTTL zero = 24h (hardchats SESSION_TTL).
+	// SessionTTL zero = DefaultSessionTTL (30d, hardchats
+	// SESSION_TTL_MS). sessions slide: an authed request with
+	// under half the ttl left gets a fresh full-ttl session
+	// (cookie + X-Session-Token header), so daily use never
+	// re-asks the passcode; only 30d idle expires (oz dec 27:
+	// re-entering every day was the bug).
 	SessionTTL time.Duration
 	// TrustProxy honors x-forwarded-for for rate-limit identity.
 	// Only behind the caddy proxy hop; default off.
@@ -206,7 +216,7 @@ type Server struct {
 
 func New(opts Options) *Server {
 	if opts.SessionTTL == 0 {
-		opts.SessionTTL = 24 * time.Hour
+		opts.SessionTTL = DefaultSessionTTL
 	}
 	if opts.AuthLimitPerMinute == 0 {
 		opts.AuthLimitPerMinute = 10
@@ -307,6 +317,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		if corsOriginAllowed(origin) {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Expose-Headers", "X-Session-Token, X-Session-Exp")
 			h.Add("Vary", "Origin")
 			if r.Method == http.MethodOptions &&
 				r.Header.Get("Access-Control-Request-Method") != "" {
@@ -412,22 +423,29 @@ func itoa(n int64) string {
 
 // verifySession returns the token's user ("" = invalid).
 func (s *Server) verifySession(token string) string {
+	user, _ := s.verifySessionExp(token)
+	return user
+}
+
+// verifySessionExp also returns the token expiry (unix ms) so
+// the sliding renewal can tell a session due for refresh.
+func (s *Server) verifySessionExp(token string) (string, int64) {
 	if token == "" || s.secret == "" {
-		return ""
+		return "", 0
 	}
 	payload, sig, ok := strings.Cut(token, ".")
 	if !ok || payload == "" || sig == "" {
-		return ""
+		return "", 0
 	}
 	mac := hmac.New(sha256.New, []byte(s.secret))
 	mac.Write([]byte(payload))
 	want := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if subtle.ConstantTimeCompare([]byte(sig), []byte(want)) != 1 {
-		return ""
+		return "", 0
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(payload)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	var data struct {
 		V    int    `json:"v"`
@@ -435,15 +453,15 @@ func (s *Server) verifySession(token string) string {
 		User string `json:"user"`
 	}
 	if json.Unmarshal(raw, &data) != nil {
-		return ""
+		return "", 0
 	}
 	if data.V != 1 || data.Exp <= s.opts.Now().UnixMilli() {
-		return ""
+		return "", 0
 	}
 	if data.User == "" {
-		return s.sessionUser() // pre-f27 token: oz
+		return s.sessionUser(), data.Exp // pre-f27 token: oz
 	}
-	return data.User
+	return data.User, data.Exp
 }
 
 // wsBearerProtocol is the subprotocol name a browser client
@@ -482,47 +500,54 @@ func (s *Server) authedUser(r *http.Request) string {
 }
 
 func (s *Server) authedIdentity(r *http.Request) (string, authKind) {
+	user, kind, _ := s.authedIdentityExp(r)
+	return user, kind
+}
+
+// authedIdentityExp also returns the session expiry (unix ms,
+// 0 for non-session auth) for sliding renewal.
+func (s *Server) authedIdentityExp(r *http.Request) (string, authKind, int64) {
 	if c, err := r.Cookie("bouncer_session"); err == nil {
-		if user := s.verifySession(c.Value); user != "" {
-			return user, authSession
+		if user, exp := s.verifySessionExp(c.Value); user != "" {
+			return user, authSession, exp
 		}
 	}
 	auth := r.Header.Get("Authorization")
 	if strings.HasPrefix(auth, "Bearer ") {
 		presented := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		if user := s.verifySession(presented); user != "" {
-			return user, authSession
+		if user, exp := s.verifySessionExp(presented); user != "" {
+			return user, authSession, exp
 		}
 		// f27 per-user static tokens (users file api_token)
 		for user, token := range s.opts.UserTokens {
 			if token != "" &&
 				subtle.ConstantTimeCompare([]byte(presented), []byte(token)) == 1 {
-				return user, authUserToken
+				return user, authUserToken, 0
 			}
 		}
 		if s.opts.MachineToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MachineToken)) == 1 {
-			return "machine", authMachine
+			return "machine", authMachine, 0
 		}
 		// dedicated casu-mcp bouncer token acts as MCPUser
 		if s.opts.MCPToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MCPToken)) == 1 {
-			return s.mcpUser(), authMCP
+			return s.mcpUser(), authMCP, 0
 		}
-		return "", authNone
+		return "", authNone, 0
 	}
 	// websocket subprotocol: "bownser.bearer, <session token>"
 	for _, v := range r.Header.Values("Sec-WebSocket-Protocol") {
 		parts := strings.Split(v, ",")
 		for i, p := range parts {
 			if strings.TrimSpace(p) == wsBearerProtocol && i+1 < len(parts) {
-				if user := s.verifySession(strings.TrimSpace(parts[i+1])); user != "" {
-					return user, authSession
+				if user, exp := s.verifySessionExp(strings.TrimSpace(parts[i+1])); user != "" {
+					return user, authSession, exp
 				}
 			}
 		}
 	}
-	return "", authNone
+	return "", authNone, 0
 }
 
 // defaultUser: account legacy ids and defaults resolve to.
@@ -678,12 +703,46 @@ func (s *Server) authedRequest(r *http.Request) bool {
 
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.authedRequest(r) {
+		user, kind, exp := s.authedIdentityExp(r)
+		if user == "" {
 			unauthorized(w)
 			return
 		}
+		s.renewSession(w, r, user, kind, exp)
 		next(w, r)
 	}
+}
+
+// renewSession slides a passcode/passkey session: under half
+// the ttl left, mint a fresh full-ttl token and hand it back
+// as cookie (browser) and X-Session-Token/-Exp headers (bearer
+// clients like la.irc persist it over their stored token).
+// a legacy 24h token renews on its first authed request after
+// deploy, so nobody re-enters the passcode for the upgrade.
+// non-session auth (machine/mcp/user tokens) never renews.
+func (s *Server) renewSession(w http.ResponseWriter, r *http.Request, user string, kind authKind, expMillis int64) {
+	if kind != authSession || expMillis == 0 {
+		return
+	}
+	now := s.opts.Now()
+	if expMillis-now.UnixMilli() >= s.opts.SessionTTL.Milliseconds()/2 {
+		return
+	}
+	exp := now.Add(s.opts.SessionTTL)
+	token := s.signSessionFor(user, exp)
+	w.Header().Set("Set-Cookie", s.sessionCookie(token, r))
+	w.Header().Set("X-Session-Token", token)
+	w.Header().Set("X-Session-Exp", itoa(exp.UnixMilli()))
+}
+
+func (s *Server) sessionCookie(token string, r *http.Request) string {
+	secure := ""
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		secure = "; Secure"
+	}
+	return "bouncer_session=" + token +
+		"; HttpOnly; SameSite=Strict; Path=/; Max-Age=" +
+		itoa(int64(s.opts.SessionTTL.Seconds())) + secure
 }
 
 func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
@@ -708,13 +767,7 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user string) {
 	exp := s.opts.Now().Add(s.opts.SessionTTL)
 	token := s.signSessionFor(user, exp)
-	secure := ""
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		secure = "; Secure"
-	}
-	w.Header().Set("Set-Cookie", "bouncer_session="+token+
-		"; HttpOnly; SameSite=Strict; Path=/; Max-Age="+
-		itoa(int64(s.opts.SessionTTL.Seconds()))+secure)
+	w.Header().Set("Set-Cookie", s.sessionCookie(token, r))
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "token": token, "exp": exp.UnixMilli(),
 	})
