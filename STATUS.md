@@ -1,6 +1,16 @@
 # bownser status
 
-updated dec 27 2026 ~17:50 cst (session 30d sliding ttl deployed:
+updated dec 27 2026 ~18:40 cst (quit/nick fanout 5755d79 deployed,
+oz approved prod flip + brain restart: brain
+293eca4+session-d950d65+quitfanout-5755d79 built from live base +
+session + 5755d79 cherry-picks so undeployed main commits did not
+ride along; brain-restart only, holder pid 1519100 unchanged, both
+irc sessions reattached, rollback
+bownser.bak-293eca4session-pre-quitfanout. no ui change needed,
+canonical hardchats already synthesizes quit display text; prod
+hardchats 200. main pushed via tacitus343 ssh key).
+
+previously dec 27 2026 ~17:50 cst (session 30d sliding ttl deployed:
 relay via driver token hardchats-76hwy2btz3wpnnru6a2p437aji verified
 live; brain 293eca4+session-d950d65 brain-restart only, holder pid
 1519100 unchanged, rollback bownser.bak-293eca4-pre-session-ttl.
