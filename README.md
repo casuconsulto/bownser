@@ -145,3 +145,12 @@ history/design notes: [docs/history.md](docs/history.md).
 ## license
 
 WTFPL — see [LICENSE](LICENSE).
+
+## glossary
+
+| term | meaning |
+|---|---|
+| casuconsulto | the org that owns these projects (and its domain) |
+| oz | the maintainer |
+| tacitus | the maintainer's AI agent |
+| la.* | modules of the local agent (the program on the maintainer's own machine) |
