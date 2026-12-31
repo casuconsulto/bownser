@@ -1,51 +1,33 @@
 package apiserver
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
 
-// session lifetime (oz dec 27 2026): 30d, sliding. daily use
-// must never re-ask the passcode; only 30d idle expires. a
-// legacy 24h token renews on its first authed request.
+// deck session lifetime (oz dec 27 2026): 30d, sliding. a
+// legacy 24h deck token renews on its first authed request;
+// scoped idp-minted tokens never slide (24h web session).
 func TestSessionTTLAndSlidingRenewal(t *testing.T) {
 	now := time.Date(2026, 12, 27, 18, 0, 0, 0, time.UTC)
 	srv := New(Options{
-		PasscodeHash: hashOf("correct horse"),
-		Secret:       "test-secret",
-		State:        fakeState{},
-		Now:          func() time.Time { return now },
+		Secret: "test-secret",
+		State:  fakeState{},
+		Now:    func() time.Time { return now },
 	})
 	if srv.opts.SessionTTL != 30*24*time.Hour {
 		t.Fatalf("default SessionTTL = %v, want 30d", srv.opts.SessionTTL)
 	}
 	h := srv.Handler()
-
-	// login mints a 30d session, cookie Max-Age to match
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/auth",
-		strings.NewReader(`{"passcode":"correct horse"}`)))
-	if rec.Code != 200 {
-		t.Fatalf("auth status %d", rec.Code)
-	}
-	var body struct {
-		Token string `json:"token"`
-		Exp   int64  `json:"exp"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if want := now.Add(30 * 24 * time.Hour).UnixMilli(); body.Exp != want {
-		t.Fatalf("exp = %d, want %d (30d)", body.Exp, want)
-	}
-	if c := rec.Header().Get("Set-Cookie"); !strings.Contains(c, "Max-Age=2592000") {
-		t.Fatalf("cookie Max-Age not 30d: %q", c)
-	}
+	body := struct {
+		Token string
+		Exp   int64
+	}{Token: srv.signSessionFor("oz", now.Add(30*24*time.Hour)),
+		Exp: now.Add(30 * 24 * time.Hour).UnixMilli()}
+	_ = body.Exp
 
 	get := func(token string, cookie bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", "/status", nil)
@@ -81,20 +63,23 @@ func TestSessionTTLAndSlidingRenewal(t *testing.T) {
 	if err != nil || expHdr != now.Add(30*24*time.Hour).UnixMilli() {
 		t.Fatalf("X-Session-Exp = %q err=%v, want 30d out", r.Header().Get("X-Session-Exp"), err)
 	}
-	if c := r.Header().Get("Set-Cookie"); !strings.Contains(c, "bouncer_session="+fresh) ||
-		!strings.Contains(c, "Max-Age=2592000") {
-		t.Fatalf("renewal cookie wrong: %q", c)
+	if c := r.Header().Get("Set-Cookie"); c != "" {
+		t.Fatalf("renewal must not set a cookie: %q", c)
 	}
 
-	// cookie path renews too, and the renewed cookie then
-	// carries a full ttl (no second renewal)
-	r = get(legacy, true)
-	if r.Code != 200 || r.Header().Get("X-Session-Token") == "" {
-		t.Fatalf("cookie legacy not renewed: %d", r.Code)
+	// old cookie transport is refused, renewal or not
+	if r := get(legacy, true); r.Code != 401 {
+		t.Fatalf("cookie legacy: %d, want 401", r.Code)
 	}
-	if r2 := get(r.Header().Get("X-Session-Token"), true); r2.Code != 200 ||
-		r2.Header().Get("X-Session-Token") != "" {
-		t.Fatalf("renewed session renewed again: %d", r2.Code)
+
+	// scoped idp-minted token: works, never slides to 30d
+	scoped := srv.signSessionClaims(sessionClaims{
+		User: "oz", Principal: "principal-oz",
+		Scopes: []string{scopeIRCRead, scopeIRCWrite}}, now.Add(time.Hour))
+	if r := get(scoped, false); r.Code != 200 ||
+		r.Header().Get("X-Session-Token") != "" {
+		t.Fatalf("scoped token slid or failed: %d %q", r.Code,
+			r.Header().Get("X-Session-Token"))
 	}
 
 	// expired stays expired — renewal never resurrects

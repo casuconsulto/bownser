@@ -21,7 +21,7 @@ func (recentState) Recent(conv string, limit int) (any, bool) {
 }
 
 func TestCORSPreflightAndHeaders(t *testing.T) {
-	srv := New(Options{PasscodeHash: hashOf("pw"), Secret: "s3cret", State: recentState{}})
+	srv := New(Options{Secret: "s3cret", State: recentState{}})
 	h := srv.Handler()
 
 	req := httptest.NewRequest("OPTIONS", "/status", nil)
@@ -51,7 +51,7 @@ func TestCORSPreflightAndHeaders(t *testing.T) {
 	}
 
 	// authed actual request carries acao; unauthed still 401
-	token := srv.signSession(time.Now().Add(time.Hour))
+	token := srv.signSessionFor("oz", time.Now().Add(time.Hour))
 	req = httptest.NewRequest("GET", "/status", nil)
 	req.Header.Set("Origin", "https://hardchats.preview.casuconsulto.click")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -70,8 +70,8 @@ func TestCORSPreflightAndHeaders(t *testing.T) {
 }
 
 func TestSubprotocolBearerAndUser(t *testing.T) {
-	srv := New(Options{PasscodeHash: hashOf("pw"), Secret: "s3cret", MachineToken: "mtok"})
-	token := srv.signSession(time.Now().Add(time.Hour))
+	srv := New(Options{Secret: "s3cret", MachineToken: "mtok"})
+	token := srv.signSessionFor("oz", time.Now().Add(time.Hour))
 
 	req := httptest.NewRequest("GET", "/ws", nil)
 	req.Header.Set("Sec-WebSocket-Protocol", "bownser.bearer, "+token)
@@ -91,9 +91,9 @@ func TestSubprotocolBearerAndUser(t *testing.T) {
 }
 
 func TestRecentEndpoint(t *testing.T) {
-	srv := New(Options{PasscodeHash: hashOf("pw"), Secret: "s3cret", State: recentState{}})
+	srv := New(Options{Secret: "s3cret", State: recentState{}})
 	h := srv.Handler()
-	token := srv.signSession(time.Now().Add(time.Hour))
+	token := srv.signSessionFor("oz", time.Now().Add(time.Hour))
 	get := func(path string, authed bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", path, nil)
 		if authed {

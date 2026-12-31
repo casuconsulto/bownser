@@ -1,5 +1,18 @@
 # bownser api (f20) — routing decision + deploy shape
 
+unified-auth cutover (2026-12-31, slice 2 cluster E): web
+login is auth.casuconsulto.click via hardchats, which mints
+scoped session tokens ({user, scopes, principal}) for the
+caller's mapped irc account; this api enforces
+hardchats:irc:read/write + hardchats:accounts:admin.
+passcode + passkey login are removed (POST /auth -> 410,
+/auth/passkey/* gone). existing casu-deck la.irc session
+tokens (hmac family, no scopes claim, bearer/ws only — the
+bouncer_session cookie is never accepted) keep working
+until slice 3. BOUNCER_UI_SECRET signs tokens (legacy
+BOUNCER_UI_PASSCODE_HASH value is the fallback secret so
+deck tokens keep verifying; it logs nobody in).
+
 status: DEPLOYED dec 14 2026 ~02:30 cst, oz approved all three
 legs. https://api.casuconsulto.click/bownser/* live: unauthed
 401, authed status/conversations/health 200, namespaced ids
@@ -579,15 +592,14 @@ daemon box moves; tls at ec2 caddy). every endpoint authed,
 incl /health; unauthed = 401 before 404.
 
 auth shapes (names only, values in box .env/users.json 0600):
-- passcode session: `POST /auth {passcode}` -> hmac session
-  token (cookie `bouncer_session` or bearer); acts as oz.
-  `BOUNCER_UI_PASSCODE_HASH` / `BOUNCER_UI_SECRET` family.
-  session ttl 30d sliding: an authed request with under half
-  the ttl left returns a fresh full-ttl token as `Set-Cookie`
-  plus `X-Session-Token` / `X-Session-Exp` headers — bearer
-  clients (la.irc) persist the header token over their stored
-  one and never re-ask the passcode in daily use; only 30d
-  idle expires. hardchats cookie sessions slide the same way.
+- scoped session: hardchats (unified-auth) mints
+  `{v:1,exp,user,scopes,principal}` hmac tokens for the
+  caller's mapped account; bearer or ws subprotocol, 24h,
+  no sliding. scopes enforced per route (read/write/admin).
+- legacy deck session: pre-cutover la.irc tokens (no scopes
+  claim) act as their user with full session auth, 30d
+  sliding via `X-Session-Token` / `X-Session-Exp` headers
+  (no cookie is set or accepted). slice 3 replaces these.
 - per-user static bearer: `api_token` in bownser users.json;
   acts as that user only (tacitus pattern,
   `TACITUS_BOWNSER_TOKEN` in casu-mcp env is the twin).
@@ -862,78 +874,11 @@ hardchats clients not built yet, nothing visible changed.
 - oz eyeball owed: none for the daemon step (invisible);
   the deck client build is the next surface.
 
-## passkey login (built + DEPLOYED dec 17 2026, oz "passkey everywhere")
+## passkey login — REMOVED 2026-12-31 (unified-auth cutover)
 
-webauthn alternative to the passcode minting the SAME session
-(issueSession: same token shape, cookie, body). passcode stays
-fallback + enrollment bootstrap. verifier adapted from
-local-agent/webauthn.go (hand-rolled stdlib, checks unweakened:
-clientData type/challenge/origin exact, rpIdHash, UP+UV,
-signCount clone refusal; ES256/EdDSA/RS256; attestation none +
-packed self only, x5c refuses).
-
-- dec 20 2026 cross-device shape (oz rule: passkeys are one
-  credential everywhere): rp_id = apex `casuconsulto.click` for
-  every new enrollment, `resident_key: required` +
-  `require_resident_key: true` (discoverable/synced, was
-  preferred), transports `[internal, hybrid]` preserved
-  end-to-end — enroll body carries `getTransports()` into the
-  registry (`rp_id` + `transports` per credential, unioned with
-  the pair, junk filtered), allow/exclude descriptors always
-  carry them. dropping hybrid was why a desktop-enrolled
-  passkey never offered the phone-qr path. registry stays
-  beside `users.json` on ec2 — the shared store other surfaces
-  use is not reachable from here, so same options shape instead
-  of a shared store.
-- rp migration compat: the credential oz enrolled dec 17-20 is
-  bound to the old narrow rp `hardchats.casuconsulto.click` and
-  cannot answer an apex ceremony. registry entries without
-  `rp_id` are that legacy shape; login options stay on the
-  legacy rp while only legacy credentials exist and flip to
-  the apex automatically on the first apex enrollment; legacy
-  assertions keep verifying against their own rp after the
-  flip (cached old client). no forced re-enroll, nothing
-  breaks — but a platform-bound desktop passkey that never
-  synced still cannot appear on the phone: one synced
-  enrollment from the phone (passcode login there first) is
-  the fix, and that one passkey then covers everywhere. ui
-  copy in hardchats says exactly that (no per-device copy).
-- origins: `https://hardchats.casuconsulto.click` +
-  `https://hardchats.preview.casuconsulto.click` (apex rp makes
-  preview ceremonies valid; other sibling subdomains refuse).
-  `BOWNSER_PASSKEY_RP_ID`/`_ORIGIN` override for dev only;
-  changing rp_id orphans enrolled keys.
-- `POST /auth/passkey/options` -> `{ok, challenge, rp_id,
-  allow_credentials[{id,type,transports}], timeout,
-  user_verification, count, legacy_count}` (b64url).
-  allow_credentials lists only credentials for the advertised
-  rp_id. count/legacy_count let the ui distinguish the synced
-  apex shape from the old platform-bound one.
-- `POST /auth/passkey {credential_id, client_data_json,
-  authenticator_data, signature}` -> session response identical
-  to `POST /auth`. challenges single-use (burned on any attempt),
-  5min ttl, purpose-bound; auth rate-limit bucket.
-- `POST /auth/passkey/enroll/options` + `/auth/passkey/enroll
-  {credential_id, attestation_object, client_data_json,
-  transports}` gated by live session bearer or `{passcode}` in
-  body (bootstrap); machine/mcp/user tokens cannot enroll.
-  exclude_credentials lists only apex-rp credentials, so a
-  legacy credential never blocks its apex replacement on the
-  same authenticator.
-- registry `passkeys.json` beside `users.json`
-  (`BOWNSER_PASSKEY_FILE` override, `off` disables), 0600,
-  atomic rename+fsync, loose perms/corrupt = refuse, never
-  silent reset. public keys only.
-- `GET /auth/passkey/status` -> `{ok, count, legacy_count,
-  user, rp_id}`, session-gated, own counts only.
-- dec 18 2026 audit: the sibling hardchats slice had built a
-  second design (kv verifier, rp `casuconsulto.click`) — collision,
-  retired there; this registry is the one design for irc.
-  hardchats client runs ceremonies here directly and adopts
-  the minted session as its ui cookie (`POST /api/bouncer/passkey/
-  session`); dec 20 the client also forces residentKey required
-  + [internal, hybrid] around the server options, so the shape
-  holds even against a stale server.
+the per-host passkey ceremony/registry that lived here is
+deleted; passkeys enroll once at auth.casuconsulto.click.
+the historical design is in git history.
 
 ## outbox long-poll + relay sqlite store (built + DEPLOYED dec 18 2026, sweep item 8)
 

@@ -14,7 +14,6 @@ func f29Server(t *testing.T) (*Server, *[]Command, *[][3]any) {
 	var cmds []Command
 	var states [][3]any
 	s := New(Options{
-		PasscodeHash: hashOf("hunter2"),
 		Secret:       "test-secret",
 		MachineToken: "machine-tok",
 		UserTokens:   map[string]string{"tacitus": "tacitus-tok"},

@@ -83,7 +83,6 @@ func f34ReplyServer(t *testing.T, state replyState, arc Archive) (*Server, *repl
 	svc.SetCorpus("oz", []string{"yeah that makes sense to me honestly"})
 	svc.SetCorpus("tacitus", []string{"yeah that makes sense to me honestly"})
 	s := New(Options{
-		PasscodeHash: hashOf("hunter2"),
 		Secret:       "s3cret",
 		MachineToken: "machine-tok",
 		UserTokens:   map[string]string{"tacitus": "tacitus-tok"},

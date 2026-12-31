@@ -147,7 +147,7 @@ func (d *Daemon) startAPI(ctx context.Context) {
 	srv := d.apiServer
 	if !srv.Configured() {
 		d.logf("api: BOWNSER_API_LISTEN set but no auth material " +
-			"(BOUNCER_UI_PASSCODE_HASH/BOUNCER_UI_SECRET/BOWNSER_API_TOKEN); " +
+			"(BOUNCER_UI_SECRET/BOWNSER_API_TOKEN); " +
 			"refusing to start api listener (fail closed)")
 		return
 	}

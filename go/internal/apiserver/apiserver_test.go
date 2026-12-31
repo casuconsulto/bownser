@@ -31,7 +31,6 @@ func hashOf(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeT
 func testServer(t *testing.T, mutate func(*Options)) *httptest.Server {
 	t.Helper()
 	opts := Options{
-		PasscodeHash: hashOf("correct horse"),
 		Secret:       "test-secret",
 		MachineToken: "machine-token-123",
 		State:        fakeState{},
@@ -46,32 +45,12 @@ func testServer(t *testing.T, mutate func(*Options)) *httptest.Server {
 	return srv
 }
 
+// authToken mints a legacy deck session token directly
+// (passcode login is gone; deck tokens keep working).
 func authToken(t *testing.T, base string) string {
 	t.Helper()
-	resp, err := http.Post(base+"/auth", "application/json", strings.NewReader(`{"passcode":"correct horse"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		t.Fatalf("auth status %d", resp.StatusCode)
-	}
-	var body struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body.Token == "" {
-		t.Fatalf("auth body err=%v token=%q", err, body.Token)
-	}
-	found := false
-	for _, c := range resp.Cookies() {
-		if c.Name == "bouncer_session" && c.HttpOnly {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("no httpOnly bouncer_session cookie")
-	}
-	return body.Token
+	srv := New(Options{Secret: "test-secret", DefaultUser: "oz"})
+	return srv.signSessionFor("oz", time.Now().Add(time.Hour))
 }
 
 func get(t *testing.T, url, bearer string) *http.Response {
@@ -88,21 +67,33 @@ func get(t *testing.T, url, bearer string) *http.Response {
 	return resp
 }
 
-func TestAuthIssuanceAndRefusal(t *testing.T) {
+func TestPasscodeLoginRemoved(t *testing.T) {
 	srv := testServer(t, nil)
-	_ = authToken(t, srv.URL)
-	resp, err := http.Post(srv.URL+"/auth", "application/json", strings.NewReader(`{"passcode":"wrong"}`))
+	for _, body := range []string{`{"passcode":"correct horse"}`, `{"passcode":"wrong"}`} {
+		resp, err := http.Post(srv.URL+"/auth", "application/json",
+			strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 410 {
+			t.Fatalf("passcode login: %d, want 410", resp.StatusCode)
+		}
+	}
+	// passkey endpoints are gone too (401 unauthed, never mint)
+	resp, err := http.Post(srv.URL+"/auth/passkey/options",
+		"application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	resp.Body.Close()
 	if resp.StatusCode != 401 {
-		t.Fatalf("wrong passcode: %d", resp.StatusCode)
+		t.Fatalf("passkey options: %d, want 401", resp.StatusCode)
 	}
 }
 
 func TestFailClosedNoSecret(t *testing.T) {
-	srv := testServer(t, func(o *Options) { o.PasscodeHash = ""; o.Secret = ""; o.MachineToken = "" })
+	srv := testServer(t, func(o *Options) { o.Secret = ""; o.MachineToken = "" })
 	resp, err := http.Post(srv.URL+"/auth", "application/json", strings.NewReader(`{"passcode":"correct horse"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +127,7 @@ func TestEveryEndpointAuthed(t *testing.T) {
 			t.Fatalf("%s wrong machine token: %d", path, r.StatusCode)
 		}
 	}
-	// cookie path
+	// old bouncer_session cookie is never accepted
 	req, _ := http.NewRequest("GET", srv.URL+"/status", nil)
 	req.AddCookie(&http.Cookie{Name: "bouncer_session", Value: tok})
 	resp, err := http.DefaultClient.Do(req)
@@ -144,8 +135,8 @@ func TestEveryEndpointAuthed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		t.Fatalf("cookie auth: %d", resp.StatusCode)
+	if resp.StatusCode != 401 {
+		t.Fatalf("cookie auth: %d, want 401", resp.StatusCode)
 	}
 }
 

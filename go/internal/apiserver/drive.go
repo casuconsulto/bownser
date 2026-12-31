@@ -105,13 +105,14 @@ func (s *Server) handleJoinPart(action string) http.HandlerFunc {
 }
 
 // handleUserState is the kill switch: POST /user-state
-// {user, enabled}. admin accounts and machine hold it; an
+// {user, enabled}. accounts:admin scope, admin accounts,
+// and machine hold it; an
 // account can never flip itself. disable drops the
 // connection, config retained; enable reconnects + rejoins
 // the persisted channel set (daemon side).
 func (s *Server) handleUserState(w http.ResponseWriter, r *http.Request) {
 	actor := s.authedUser(r)
-	if actor != "machine" && !s.isAdmin(actor) {
+	if actor != "machine" && !s.isAdminReq(r) {
 		forbidden(w)
 		return
 	}

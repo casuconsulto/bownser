@@ -28,11 +28,12 @@ func (c Config) DefaultAccountName() string {
 	return c.LegacyAccountName()
 }
 
-// PasscodeAccountName is the account passcode sessions act as:
-// explicit config, else first admin, else default account.
-func (c Config) PasscodeAccountName() string {
-	if c.PasscodeUser != "" {
-		return c.PasscodeUser
+// SessionAccountName is the account legacy deck session
+// tokens (no user claim) act as: explicit config, else first
+// admin, else default account.
+func (c Config) SessionAccountName() string {
+	if c.SessionUser != "" {
+		return c.SessionUser
 	}
 	for _, u := range c.Accounts() {
 		if u.Admin {
@@ -47,7 +48,7 @@ func (c Config) MCPAccountName() string {
 	if c.MCPUser != "" {
 		return c.MCPUser
 	}
-	return c.PasscodeAccountName()
+	return c.SessionAccountName()
 }
 
 // IsAdmin reports whether the named account holds the admin

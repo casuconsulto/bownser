@@ -49,31 +49,22 @@ type Config struct {
 	ArtModelShadowLogPath  string
 	ArtModelShadowMaxBytes int
 
-	// f20 api server (phase 1.5): listener default off (empty =
-	// no listener, prod behavior unchanged). auth reuses the
-	// hardchats passcode family; machine token is separate.
+	// f20 api server: listener default off (empty = no
+	// listener). session tokens are hmac-signed with
+	// BOUNCER_UI_SECRET (legacy fallback: the old
+	// BOUNCER_UI_PASSCODE_HASH value, so existing deck tokens
+	// keep verifying; it no longer logs anyone in).
 	APIListenAddr    string // BOWNSER_API_LISTEN, e.g. 127.0.0.1:8015
-	APIPasscodeHash  string // BOUNCER_UI_PASSCODE_HASH
 	APISessionSecret string // BOUNCER_UI_SECRET
 	APIMachineToken  string // BOWNSER_API_TOKEN
 	// APIMCPToken is the dedicated casu-mcp bouncer token
 	// (BOWNSER_MCP_TOKEN, twin of casu-mcp's BOUNCER_MCP_TOKEN):
-	// acts as the primary user, revocable without touching the
-	// passcode session, machine token, or per-user tokens.
+	// acts as the primary user, revocable without touching
+	// sessions, machine token, or per-user tokens.
 	// dec 16 2026 vercel-exit: casu-mcp bouncer module moved off
 	// hardchats /api/bouncer/* onto this api.
 	APIMCPToken   string // BOWNSER_MCP_TOKEN
 	APITrustProxy bool   // BOWNSER_API_TRUST_PROXY
-	// passkey login (dec 17 2026): credential registry beside the
-	// users file by default (PasskeyRegistryPath); "off" disables
-	// passkey login, passcode unaffected. rp id defaults to the
-	// apex casuconsulto.click in apiserver (oz dec 20 2026, one
-	// credential everywhere; legacy hardchats-rp credentials keep
-	// verifying until an apex one exists); env overrides are for
-	// dev only (changing rp id orphans enrolled keys).
-	PasskeyFile   string // BOWNSER_PASSKEY_FILE
-	PasskeyRPID   string // BOWNSER_PASSKEY_RP_ID
-	PasskeyOrigin string // BOWNSER_PASSKEY_ORIGIN
 
 	// kv transport kill switches (dec 16 2026 vercel-exit).
 	// zero value = enabled (legacy parity, tests build Config{}
@@ -125,8 +116,8 @@ type Config struct {
 	// failure is recorded, not fatal.
 	PrimaryUser  string // BOWNSER_PRIMARY_USER, default oz (legacy synthesis + legacy ids)
 	DefaultUser  string // BOWNSER_DEFAULT_USER (legacy ids; default PrimaryUser)
-	PasscodeUser string // BOWNSER_PASSCODE_USER (default first admin)
-	MCPUser      string // BOWNSER_MCP_USER (default passcode user)
+	SessionUser  string // BOWNSER_SESSION_USER (legacy BOWNSER_PASSCODE_USER; default first admin)
+	MCPUser      string // BOWNSER_MCP_USER (default session user)
 	UsersFile    string // BOWNSER_USERS_FILE
 	Users        []UserConfig
 	UsersLoadErr string
@@ -354,14 +345,10 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 		ArtModelShadowMaxBytes: ParseInt(get("ART_MODEL_SHADOW_MAX_BYTES"), 10*1024*1024),
 
 		APIListenAddr:    getOr("BOWNSER_API_LISTEN", ""),
-		APIPasscodeHash:  getOr("BOUNCER_UI_PASSCODE_HASH", ""),
-		APISessionSecret: getOr("BOUNCER_UI_SECRET", ""),
+		APISessionSecret: getOr("BOUNCER_UI_SECRET", getOr("BOUNCER_UI_PASSCODE_HASH", "")),
 		APIMachineToken:  getOr("BOWNSER_API_TOKEN", ""),
 		APIMCPToken:      getOr("BOWNSER_MCP_TOKEN", ""),
 		APITrustProxy:    ParseBool(get("BOWNSER_API_TRUST_PROXY"), false),
-		PasskeyFile:      getOr("BOWNSER_PASSKEY_FILE", ""),
-		PasskeyRPID:      getOr("BOWNSER_PASSKEY_RP_ID", ""),
-		PasskeyOrigin:    getOr("BOWNSER_PASSKEY_ORIGIN", ""),
 		KVOutboxDisabled: !parseOnOff(get("BOWNSER_KV_OUTBOX")),
 		KVIngestDisabled: !parseOnOff(get("BOWNSER_KV_INGEST")),
 
@@ -382,7 +369,7 @@ func FromEnv(envPath string, lookup func(string) (string, bool)) Config {
 
 		PrimaryUser:    getOr("BOWNSER_PRIMARY_USER", "oz"),
 		DefaultUser:    getOr("BOWNSER_DEFAULT_USER", ""),
-		PasscodeUser:   getOr("BOWNSER_PASSCODE_USER", ""),
+		SessionUser:    getOr("BOWNSER_SESSION_USER", getOr("BOWNSER_PASSCODE_USER", "")),
 		MCPUser:        getOr("BOWNSER_MCP_USER", ""),
 		HolderSocket:   getOr("BOWNSER_HOLDER_SOCKET", ""),
 		HolderBuffer:   ParseInt(get("BOWNSER_HOLDER_BUFFER"), 10000),
@@ -412,25 +399,4 @@ func (c Config) StateStoreDir() string {
 		logDir = "logs"
 	}
 	return filepath.Join(logDir, "state")
-}
-
-// PasskeyRegistryPath is where enrolled passkey public keys live:
-// BOWNSER_PASSKEY_FILE, else passkeys.json beside the users file
-// (account state), else <LogDir>/passkeys.json. "off" = passkey
-// login disabled (endpoints 503, passcode unaffected).
-func (c Config) PasskeyRegistryPath() string {
-	if c.PasskeyFile == "off" {
-		return ""
-	}
-	if c.PasskeyFile != "" {
-		return c.PasskeyFile
-	}
-	if c.UsersFile != "" {
-		return filepath.Join(filepath.Dir(c.UsersFile), "passkeys.json")
-	}
-	logDir := c.LogDir
-	if logDir == "" {
-		logDir = "logs"
-	}
-	return filepath.Join(logDir, "passkeys.json")
 }

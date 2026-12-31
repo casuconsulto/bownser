@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/casuconsulto/bownser/go/internal/complete"
 )
@@ -32,7 +33,6 @@ func f34Server(t *testing.T) *Server {
 	svc.SetCorpus("oz", []string{"yeah that makes sense to me"})
 	svc.SetCorpus("tacitus", []string{"yeah that makes sense to me"})
 	return New(Options{
-		PasscodeHash: hashOf("hunter2"),
 		Secret:       "s3cret",
 		MachineToken: "machine-tok",
 		UserTokens:   map[string]string{"tacitus": "tacitus-tok"},
@@ -59,11 +59,7 @@ func f34Req(t *testing.T, s *Server, method, path, token, body string) (int, map
 
 func ozSession(t *testing.T, s *Server) string {
 	t.Helper()
-	code, data := f34Req(t, s, "POST", "/auth", "", `{"passcode":"hunter2"}`)
-	if code != 200 {
-		t.Fatalf("auth = %d %+v", code, data)
-	}
-	return data["token"].(string)
+	return s.signSessionFor("oz", time.Now().Add(time.Hour))
 }
 
 func TestCompleteUnauthed401(t *testing.T) {

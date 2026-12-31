@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/casuconsulto/bownser/go/internal/sentledger"
 )
@@ -78,7 +79,6 @@ func f27Server(t *testing.T) (*Server, *[]Command) {
 		t.Fatal(err)
 	}
 	s := New(Options{
-		PasscodeHash: hashOf("hunter2"),
 		Secret:       "test-secret",
 		MachineToken: "machine-tok",
 		UserTokens:   map[string]string{"tacitus": "tacitus-tok"},
@@ -115,11 +115,7 @@ func doReq(t *testing.T, s *Server, method, path, token, body string) (int, map[
 
 func ozToken(t *testing.T, s *Server) string {
 	t.Helper()
-	code, body := doReq(t, s, "POST", "/auth", "", `{"passcode":"hunter2"}`)
-	if code != 200 {
-		t.Fatalf("auth code %d body %v", code, body)
-	}
-	return body["token"].(string)
+	return s.signSessionFor("oz", time.Now().Add(time.Hour))
 }
 
 func TestF27AuthScoping(t *testing.T) {

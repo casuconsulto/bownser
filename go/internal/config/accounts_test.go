@@ -23,7 +23,7 @@ func TestAccountsLegacySynthesis(t *testing.T) {
 		t.Fatalf("synthesized server wrong: %+v", srv)
 	}
 	if !cfg.LegacySynthesized() || !cfg.IsAdmin("oz") ||
-		cfg.PasscodeAccountName() != "oz" {
+		cfg.SessionAccountName() != "oz" {
 		t.Fatalf("legacy helpers wrong")
 	}
 }
@@ -61,9 +61,9 @@ func TestAccountsFileWinsOverLegacy(t *testing.T) {
 	if accounts[1].APIToken != "tok-from-env" {
 		t.Fatalf("api_token_env not resolved")
 	}
-	if cfg.IsAdmin("tacitus") || cfg.PasscodeAccountName() != "oz" ||
+	if cfg.IsAdmin("tacitus") || cfg.SessionAccountName() != "oz" ||
 		cfg.MCPAccountName() != "oz" {
-		t.Fatalf("admin/passcode resolution wrong")
+		t.Fatalf("admin/session resolution wrong")
 	}
 }
 

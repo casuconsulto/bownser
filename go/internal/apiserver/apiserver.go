@@ -1,31 +1,27 @@
 // package apiserver is f20 (phase 1.5): bownser's own http api +
-// auth. decisions, labeled:
+// auth. unified-auth cutover (slice 2 cluster E):
 //
-//   - auth model: passcode -> hmac session token, wire-compatible
-//     with hardchats _lib.js ({v:1,exp} base64url payload, hmac-
-//     sha256 sig, bouncer_session cookie) so one secret family
-//     (BOUNCER_UI_SECRET / BOUNCER_UI_PASSCODE_HASH) serves both.
-//     signed-request (per-request hmac) evaluated and rejected for
-//     browser/tui clients: the signing secret would live in client
-//     code, which is a bearer token with extra steps. machine
-//     clients use a static bearer (BOWNSER_API_TOKEN), revocable
-//     independently of oz's session.
-//   - no unauthenticated surface: /health is authed too (spec).
-//     unknown paths 401 before 404 so route existence isn't an
-//     oracle for bogus traffic.
-//   - fail closed: no passcode hash + no secret + no machine
-//     token = nothing authenticates, /auth issues nothing.
-//   - rate limiting: fixed-window per client ip, stricter on
-//     /auth. x-forwarded-for honored only with TrustProxy (the
-//     caddy proxy hop); default off so direct listeners can't be
-//     spoofed into fresh buckets. limiter is api-local; it can
-//     never stall irc/ingest paths.
-//   - conversation ids namespaced from day one:
-//     irc:<server>:<channel>, messenger:<id>, etc (f25/f26-ready).
-//
-// f21 pubsub, f22 persistent queue, f23 granular endpoints shape
-// onto this server later; f20 proves auth + routing + minimal
-// status/conversations.
+//   - web login lives at auth.casuconsulto.click; hardchats
+//     mints a scoped session token for the caller's mapped irc
+//     account ({v:1,exp,user,scopes,principal}, hmac-sha256,
+//     BOUNCER_UI_SECRET) and this server enforces the scopes:
+//     hardchats:irc:read for reads, :write for sends/controls,
+//     hardchats:accounts:admin for account administration.
+//   - passcode + passkey login are removed: POST /auth and
+//     /auth/passkey/* mint nothing. existing casu-deck la.irc
+//     session tokens (same hmac family, no scopes claim) keep
+//     working as full session auth until slice 3 replaces
+//     them — that preservation is the deck evidence, and the
+//     only legacy door.
+//   - machine/per-user/mcp static bearers stay (not passcode
+//     surfaces), each acting as its configured account.
+//   - no unauthenticated surface: /health is authed too.
+//     unknown paths 401 before 404.
+//   - fail closed: no secret + no machine token = nothing
+//     authenticates.
+//   - rate limiting: fixed-window per client ip. x-forwarded-
+//     for honored only with TrustProxy.
+//   - conversation ids namespaced: irc:<user>:<server>:<channel>.
 package apiserver
 
 import (
@@ -36,7 +32,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"github.com/casuconsulto/bownser/go/internal/complete"
 	"github.com/casuconsulto/bownser/go/internal/sentledger"
@@ -104,32 +99,27 @@ type SentLedger interface {
 	Query(user, channel, text string, since, until float64) (sentledger.Record, bool, error)
 }
 
-// DefaultSessionTTL is the passcode/passkey session lifetime:
+// DefaultSessionTTL is the deck session lifetime:
 // 30 days, sliding (see Options.SessionTTL). must match
 // hardchats SESSION_TTL_MS — the two minters share one token shape.
 const DefaultSessionTTL = 30 * 24 * time.Hour
 
 type Options struct {
-	// PasscodeHash is sha256 hex of the ui passcode
-	// (BOUNCER_UI_PASSCODE_HASH). Secret is the hmac session
-	// secret (BOUNCER_UI_SECRET; falls back to PasscodeHash,
-	// mirroring hardchats sessionSecret()).
-	PasscodeHash string
-	Secret       string
+	Secret string
 	// MachineToken is an optional static bearer for non-browser
 	// clients (BOWNSER_API_TOKEN).
 	MachineToken string
 	// MCPToken is the dedicated casu-mcp bouncer bearer
 	// (BOWNSER_MCP_TOKEN): acts as MCPUser, so
 	// bouncer_* tools read/send as that account, but revoking it touches
-	// neither the passcode session nor machine/per-user tokens.
+	// neither session nor machine/per-user tokens.
 	MCPToken string
 	State    State
 	// SessionTTL zero = DefaultSessionTTL (30d, hardchats
 	// SESSION_TTL_MS). sessions slide: an authed request with
 	// under half the ttl left gets a fresh full-ttl session
 	// (cookie + X-Session-Token header), so daily use never
-	// re-asks the passcode; only 30d idle expires (oz dec 27:
+	// re-asks; only 30d idle expires (oz dec 27:
 	// re-entering every day was the bug).
 	SessionTTL time.Duration
 	// TrustProxy honors x-forwarded-for for rate-limit identity.
@@ -186,27 +176,17 @@ type Options struct {
 	// defaults (send 60/min, control 20/min).
 	SendLimitPerMinute    int
 	ControlLimitPerMinute int
-	// SessionUser is the user a passcode-session token acts as
-	// (f32 per-user control shape; f27 maps tokens to users).
-	// zero = "oz". machine bearer acts as "machine".
+	// SessionUser is the account a session token without a
+	// user claim (legacy deck token) acts as. zero = "oz".
+	// machine bearer acts as "machine".
 	SessionUser string
-	// passkey login (passkey.go): PasskeyFile is the credential
-	// registry path (beside the users file); empty = passkey
-	// endpoints 503, passcode unaffected. PasskeyRPID defaults
-	// to the apex casuconsulto.click (oz dec 20 2026; see
-	// webauthn.go), PasskeyOrigin to the hardchats page hosts;
-	// overrides exist for dev only.
-	PasskeyFile   string
-	PasskeyRPID   string
-	PasskeyOrigin string
-	Logf          func(format string, args ...any)
-	Now           func() time.Time // tests
+	Logf        func(format string, args ...any)
+	Now         func() time.Time // tests
 }
 
 type Server struct {
 	opts      Options
 	secret    string
-	passkeys  *passkeyStore // nil = passkey login not configured
 	limiter   *limiter
 	http      *http.Server
 	mu        sync.Mutex // hub (pubsub.go)
@@ -228,13 +208,7 @@ func New(opts Options) *Server {
 		opts.Now = time.Now
 	}
 	secret := opts.Secret
-	if secret == "" {
-		secret = opts.PasscodeHash
-	}
 	srv := &Server{opts: opts, secret: secret, limiter: newLimiter(opts.Now), startedAt: opts.Now()}
-	if opts.PasskeyFile != "" {
-		srv.passkeys = newPasskeyStore(opts.PasskeyFile, opts.Now, opts.Logf)
-	}
 	return srv
 }
 
@@ -256,15 +230,14 @@ func (s *Server) Configured() bool {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /auth", s.handleAuth)
-	// passkey alternative (passkey.go): options + assertion are
-	// unauthenticated by design (they ARE the login); enroll is
-	// gated inside the handlers by session/passcode.
-	mux.HandleFunc("POST /auth/passkey/options", s.handlePasskeyOptions)
-	mux.HandleFunc("POST /auth/passkey", s.handlePasskeyLogin)
-	mux.HandleFunc("POST /auth/passkey/enroll/options", s.handlePasskeyEnrollOptions)
-	mux.HandleFunc("POST /auth/passkey/enroll", s.handlePasskeyEnroll)
-	mux.HandleFunc("GET /auth/passkey/status", s.handlePasskeyStatus)
+	// login is unified auth at auth.casuconsulto.click via
+	// hardchats; this api mints no sessions. POST /auth (the
+	// old passcode login) answers 410 so stale clients fail
+	// loudly instead of retrying a dead door.
+	mux.HandleFunc("POST /auth", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 410, map[string]any{"ok": false,
+			"error": "passcode login removed; use unified auth"})
+	})
 	mux.HandleFunc("GET /health", s.authed(s.handleHealth))
 	mux.HandleFunc("GET /status", s.authed(s.handleStatus))
 	mux.HandleFunc("GET /conversations", s.authed(s.handleConversations))
@@ -373,23 +346,10 @@ func unauthorized(w http.ResponseWriter) {
 
 // --- auth -------------------------------------------------------
 
-func (s *Server) passcodeMatches(passcode string) bool {
-	if passcode == "" || s.opts.PasscodeHash == "" {
-		return false
-	}
-	sum := sha256.Sum256([]byte(passcode))
-	digest := hex.EncodeToString(sum[:])
-	return subtle.ConstantTimeCompare([]byte(digest),
-		[]byte(strings.ToLower(s.opts.PasscodeHash))) == 1
-}
-
-func (s *Server) signSession(exp time.Time) string {
-	return s.signSessionFor(s.sessionUser(), exp)
-}
-
-// signSessionFor: the token carries its user (f27). pre-f27
-// tokens (hardchats-minted {v:1,exp}, no user claim) verify as
-// the session user (oz) — no forced re-login at cutover.
+// signSessionFor mints a session token for renewal. tokens
+// without a user claim (legacy deck) verify as the session
+// user; scoped tokens carry scopes + principal claims
+// (signSessionClaims) and renewal preserves them.
 func (s *Server) signSessionFor(user string, exp time.Time) string {
 	payload := base64.RawURLEncoding.EncodeToString(
 		[]byte(`{"v":1,"exp":` + itoa(exp.UnixMilli()) +
@@ -421,47 +381,107 @@ func itoa(n int64) string {
 	return string(b[i:])
 }
 
+// sessionClaims is a verified session token's payload.
+type sessionClaims struct {
+	User      string
+	Scopes    []string // nil = legacy deck token, full session
+	Principal string
+	Exp       int64
+}
+
+func (s *Server) verifySessionClaims(token string) (sessionClaims, bool) {
+	var out sessionClaims
+	if token == "" || s.secret == "" {
+		return out, false
+	}
+	payload, sig, ok := strings.Cut(token, ".")
+	if !ok || payload == "" || sig == "" {
+		return out, false
+	}
+	mac := hmac.New(sha256.New, []byte(s.secret))
+	mac.Write([]byte(payload))
+	want := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(sig), []byte(want)) != 1 {
+		return out, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return out, false
+	}
+	var data struct {
+		V         int      `json:"v"`
+		Exp       int64    `json:"exp"`
+		User      string   `json:"user"`
+		Scopes    []string `json:"scopes"`
+		Principal string   `json:"principal"`
+	}
+	if json.Unmarshal(raw, &data) != nil {
+		return out, false
+	}
+	if data.V != 1 || data.Exp <= s.opts.Now().UnixMilli() {
+		return out, false
+	}
+	out = sessionClaims{User: data.User, Scopes: data.Scopes,
+		Principal: data.Principal, Exp: data.Exp}
+	if out.User == "" {
+		out.User = s.sessionUser() // legacy deck token
+	}
+	return out, true
+}
+
+// signSessionClaims mints a token preserving claims (renewal).
+func (s *Server) signSessionClaims(c sessionClaims, exp time.Time) string {
+	payload := map[string]any{"v": 1, "exp": exp.UnixMilli(), "user": c.User}
+	if c.Scopes != nil {
+		payload["scopes"] = c.Scopes
+	}
+	if c.Principal != "" {
+		payload["principal"] = c.Principal
+	}
+	raw, _ := json.Marshal(payload)
+	enc := base64.RawURLEncoding.EncodeToString(raw)
+	mac := hmac.New(sha256.New, []byte(s.secret))
+	mac.Write([]byte(enc))
+	return enc + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
 // verifySession returns the token's user ("" = invalid).
 func (s *Server) verifySession(token string) string {
 	user, _ := s.verifySessionExp(token)
 	return user
 }
 
-// verifySessionExp also returns the token expiry (unix ms) so
-// the sliding renewal can tell a session due for refresh.
 func (s *Server) verifySessionExp(token string) (string, int64) {
-	if token == "" || s.secret == "" {
+	c, ok := s.verifySessionClaims(token)
+	if !ok {
 		return "", 0
 	}
-	payload, sig, ok := strings.Cut(token, ".")
-	if !ok || payload == "" || sig == "" {
-		return "", 0
+	return c.User, c.Exp
+}
+
+const (
+	scopeIRCRead       = "hardchats:irc:read"
+	scopeIRCWrite      = "hardchats:irc:write"
+	scopeAccountsAdmin = "hardchats:accounts:admin"
+)
+
+// hasScope: nil scopes (legacy deck / machine / user tokens)
+// = unrestricted session; scoped tokens must hold the scope
+// (accounts:admin implies irc read/write).
+func hasScope(scopes []string, want string) bool {
+	if scopes == nil {
+		return true
 	}
-	mac := hmac.New(sha256.New, []byte(s.secret))
-	mac.Write([]byte(payload))
-	want := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	if subtle.ConstantTimeCompare([]byte(sig), []byte(want)) != 1 {
-		return "", 0
+	for _, g := range scopes {
+		if g == want || g == "*:*" {
+			return true
+		}
+		if g == scopeAccountsAdmin &&
+			(want == scopeIRCRead || want == scopeIRCWrite) {
+			return true
+		}
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
-		return "", 0
-	}
-	var data struct {
-		V    int    `json:"v"`
-		Exp  int64  `json:"exp"`
-		User string `json:"user"`
-	}
-	if json.Unmarshal(raw, &data) != nil {
-		return "", 0
-	}
-	if data.V != 1 || data.Exp <= s.opts.Now().UnixMilli() {
-		return "", 0
-	}
-	if data.User == "" {
-		return s.sessionUser(), data.Exp // pre-f27 token: oz
-	}
-	return data.User, data.Exp
+	return false
 }
 
 // wsBearerProtocol is the subprotocol name a browser client
@@ -485,15 +505,22 @@ type authKind int
 
 const (
 	authNone      authKind = iota
-	authSession            // passcode session (cookie/bearer/ws subprotocol)
+	authSession            // session token (deck legacy or scoped idp-minted)
 	authUserToken          // per-account static bearer (users file)
 	authMachine            // BOWNSER_API_TOKEN
 	authMCP                // BOWNSER_MCP_TOKEN, acts as MCPUser
 )
 
-// authedUser resolves the acting user for a request (f32):
-// passcode session (cookie, bearer, or ws subprotocol token) =
-// SessionUser; machine bearer = "machine". "" = unauthenticated.
+// identity is the resolved caller: account + kind + scopes
+// (nil scopes = unrestricted legacy/machine auth).
+type identity struct {
+	user      string
+	kind      authKind
+	exp       int64
+	scopes    []string
+	principal string
+}
+
 func (s *Server) authedUser(r *http.Request) string {
 	user, _ := s.authedIdentity(r)
 	return user
@@ -504,50 +531,50 @@ func (s *Server) authedIdentity(r *http.Request) (string, authKind) {
 	return user, kind
 }
 
-// authedIdentityExp also returns the session expiry (unix ms,
-// 0 for non-session auth) for sliding renewal.
 func (s *Server) authedIdentityExp(r *http.Request) (string, authKind, int64) {
-	if c, err := r.Cookie("bouncer_session"); err == nil {
-		if user, exp := s.verifySessionExp(c.Value); user != "" {
-			return user, authSession, exp
-		}
-	}
+	id := s.authedIdentityFull(r)
+	return id.user, id.kind, id.exp
+}
+
+func (s *Server) authedIdentityFull(r *http.Request) identity {
+	// NOTE: no cookie auth. the old bouncer_session cookie
+	// (passcode ui session) is never accepted here; deck
+	// tokens arrive as bearer / ws subprotocol only.
 	auth := r.Header.Get("Authorization")
 	if strings.HasPrefix(auth, "Bearer ") {
 		presented := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		if user, exp := s.verifySessionExp(presented); user != "" {
-			return user, authSession, exp
+		if c, ok := s.verifySessionClaims(presented); ok {
+			return identity{user: c.User, kind: authSession,
+				exp: c.Exp, scopes: c.Scopes, principal: c.Principal}
 		}
-		// f27 per-user static tokens (users file api_token)
 		for user, token := range s.opts.UserTokens {
 			if token != "" &&
 				subtle.ConstantTimeCompare([]byte(presented), []byte(token)) == 1 {
-				return user, authUserToken, 0
+				return identity{user: user, kind: authUserToken}
 			}
 		}
 		if s.opts.MachineToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MachineToken)) == 1 {
-			return "machine", authMachine, 0
+			return identity{user: "machine", kind: authMachine}
 		}
-		// dedicated casu-mcp bouncer token acts as MCPUser
 		if s.opts.MCPToken != "" &&
 			subtle.ConstantTimeCompare([]byte(presented), []byte(s.opts.MCPToken)) == 1 {
-			return s.mcpUser(), authMCP, 0
+			return identity{user: s.mcpUser(), kind: authMCP}
 		}
-		return "", authNone, 0
+		return identity{}
 	}
-	// websocket subprotocol: "bownser.bearer, <session token>"
 	for _, v := range r.Header.Values("Sec-WebSocket-Protocol") {
 		parts := strings.Split(v, ",")
 		for i, p := range parts {
 			if strings.TrimSpace(p) == wsBearerProtocol && i+1 < len(parts) {
-				if user, exp := s.verifySessionExp(strings.TrimSpace(parts[i+1])); user != "" {
-					return user, authSession, exp
+				if c, ok := s.verifySessionClaims(strings.TrimSpace(parts[i+1])); ok {
+					return identity{user: c.User, kind: authSession,
+						exp: c.Exp, scopes: c.Scopes, principal: c.Principal}
 				}
 			}
 		}
 	}
-	return "", authNone, 0
+	return identity{}
 }
 
 // defaultUser: account legacy ids and defaults resolve to.
@@ -556,6 +583,20 @@ func (s *Server) defaultUser() string {
 		return s.opts.DefaultUser
 	}
 	return s.sessionUser()
+}
+
+// isAdminReq: admin account list, or a scoped token holding
+// hardchats:accounts:admin.
+func (s *Server) isAdminReq(r *http.Request) bool {
+	id := s.authedIdentityFull(r)
+	if id.scopes != nil {
+		for _, g := range id.scopes {
+			if g == scopeAccountsAdmin || g == "*:*" {
+				return true
+			}
+		}
+	}
+	return s.isAdmin(id.user)
 }
 
 // isAdmin: admin is an api authorization role on an account.
@@ -642,7 +683,7 @@ func (s *Server) viewUser(w http.ResponseWriter, r *http.Request) (string, bool)
 	if target == "" || target == acting {
 		return acting, true
 	}
-	if acting != "machine" && !s.isAdmin(acting) {
+	if acting != "machine" && !s.isAdminReq(r) {
 		forbidden(w)
 		return "", false
 	}
@@ -701,76 +742,62 @@ func (s *Server) authedRequest(r *http.Request) bool {
 	return s.authedUser(r) != ""
 }
 
+// requiredScope classifies a route for scoped tokens.
+// reads (incl POST /search, /complete) need irc:read;
+// mutations need irc:write; /user-state needs accounts:admin
+// (its handler also checks admin/machine).
+func requiredScope(r *http.Request) string {
+	switch r.URL.Path {
+	case "/user-state":
+		return scopeAccountsAdmin
+	case "/search", "/complete":
+		return scopeIRCRead
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return scopeIRCRead
+	}
+	return scopeIRCWrite
+}
+
 func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, kind, exp := s.authedIdentityExp(r)
-		if user == "" {
+		id := s.authedIdentityFull(r)
+		if id.user == "" {
 			unauthorized(w)
 			return
 		}
-		s.renewSession(w, r, user, kind, exp)
+		if want := requiredScope(r); !hasScope(id.scopes, want) {
+			if s.opts.Logf != nil {
+				s.opts.Logf("api: scope denied principal=%s user=%s want=%s path=%s",
+					id.principal, id.user, want, r.URL.Path)
+			}
+			forbidden(w)
+			return
+		}
+		s.renewSession(w, r, id)
 		next(w, r)
 	}
 }
 
-// renewSession slides a passcode/passkey session: under half
-// the ttl left, mint a fresh full-ttl token and hand it back
-// as cookie (browser) and X-Session-Token/-Exp headers (bearer
-// clients like la.irc persist it over their stored token).
-// a legacy 24h token renews on its first authed request after
-// deploy, so nobody re-enters the passcode for the upgrade.
-// non-session auth (machine/mcp/user tokens) never renews.
-func (s *Server) renewSession(w http.ResponseWriter, r *http.Request, user string, kind authKind, expMillis int64) {
-	if kind != authSession || expMillis == 0 {
+// renewSession slides a legacy DECK session: under half the
+// ttl left, mint a fresh full-ttl token (claims preserved)
+// in X-Session-Token/-Exp headers for the deck to persist.
+// scoped idp-minted tokens never slide — they expire with
+// the 24h web session and hardchats re-mints. machine/mcp/
+// user tokens never renew.
+func (s *Server) renewSession(w http.ResponseWriter, r *http.Request, id identity) {
+	if id.kind != authSession || id.exp == 0 || id.scopes != nil {
 		return
 	}
 	now := s.opts.Now()
-	if expMillis-now.UnixMilli() >= s.opts.SessionTTL.Milliseconds()/2 {
+	if id.exp-now.UnixMilli() >= s.opts.SessionTTL.Milliseconds()/2 {
 		return
 	}
 	exp := now.Add(s.opts.SessionTTL)
-	token := s.signSessionFor(user, exp)
-	w.Header().Set("Set-Cookie", s.sessionCookie(token, r))
+	token := s.signSessionClaims(sessionClaims{
+		User: id.user, Principal: id.principal}, exp)
 	w.Header().Set("X-Session-Token", token)
 	w.Header().Set("X-Session-Exp", itoa(exp.UnixMilli()))
-}
-
-func (s *Server) sessionCookie(token string, r *http.Request) string {
-	secure := ""
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		secure = "; Secure"
-	}
-	return "bouncer_session=" + token +
-		"; HttpOnly; SameSite=Strict; Path=/; Max-Age=" +
-		itoa(int64(s.opts.SessionTTL.Seconds())) + secure
-}
-
-func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
-	if s.opts.PasscodeHash == "" || s.secret == "" {
-		writeJSON(w, 503, map[string]any{"ok": false, "error": "auth not configured"})
-		return
-	}
-	var body struct {
-		Passcode string `json:"passcode"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	if dec.Decode(&body) != nil || !s.passcodeMatches(body.Passcode) {
-		unauthorized(w)
-		return
-	}
-	s.issueSession(w, r, s.sessionUser())
-}
-
-// issueSession mints the session response shared by passcode and
-// passkey login: same token shape, same cookie, same body. the
-// two login paths differ only in how the user proved themselves.
-func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user string) {
-	exp := s.opts.Now().Add(s.opts.SessionTTL)
-	token := s.signSessionFor(user, exp)
-	w.Header().Set("Set-Cookie", s.sessionCookie(token, r))
-	writeJSON(w, 200, map[string]any{
-		"ok": true, "token": token, "exp": exp.UnixMilli(),
-	})
 }
 
 // --- endpoints --------------------------------------------------

@@ -161,7 +161,6 @@ func (c *wsClient) recvJSON(t *testing.T) map[string]any {
 func pubsubServer(t *testing.T, mutate func(*Options)) (*Server, *httptest.Server) {
 	t.Helper()
 	opts := Options{
-		PasscodeHash: hashOf("correct horse"),
 		Secret:       "test-secret",
 		MachineToken: "machine-token-123",
 		State:        fakeState{},

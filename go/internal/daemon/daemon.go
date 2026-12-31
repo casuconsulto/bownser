@@ -271,7 +271,6 @@ func New(opts Options) *Daemon {
 		}
 	}
 	d.apiServer = apiserver.New(apiserver.Options{
-		PasscodeHash:    cfg.APIPasscodeHash,
 		Secret:          cfg.APISessionSecret,
 		MachineToken:    cfg.APIMachineToken,
 		MCPToken:        cfg.APIMCPToken,
@@ -288,14 +287,11 @@ func New(opts Options) *Daemon {
 		DefaultUser:   cfg.DefaultAccountName(),
 		DefaultServer: rootServer.Name,
 		MCPUser:       cfg.MCPAccountName(),
-		SessionUser:   cfg.PasscodeAccountName(),
+		SessionUser:   cfg.SessionAccountName(),
 		KnownUsers:    d.knownUsers(),
 		Ledger:        d.ledger,
 		Complete:      d.completeSvc,
 		StateStore:    d.openStateStore(cfg),
-		PasskeyFile:   cfg.PasskeyRegistryPath(),
-		PasskeyRPID:   cfg.PasskeyRPID,
-		PasskeyOrigin: cfg.PasskeyOrigin,
 		Logf:          logf,
 	})
 	d.buildSessions(accounts, rootAccount.Name, rootServer.Name)

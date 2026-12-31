@@ -24,7 +24,6 @@ const layoutDocJSON = `{"v":1,"type_order":["rooms","dms"],
 func stateServer(t *testing.T, mutate func(*Options)) (*Server, *httptest.Server) {
 	t.Helper()
 	opts := Options{
-		PasscodeHash: hashOf("hunter2"),
 		Secret:       "state-test-secret",
 		MachineToken: "machine-tok",
 		MCPToken:     "mcp-tok",

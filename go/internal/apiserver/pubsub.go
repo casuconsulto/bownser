@@ -135,7 +135,8 @@ type wsClientConn struct {
 	filter map[string]bool // nil = all
 	done   chan struct{}
 	once   sync.Once
-	user   string // acting session user (f32)
+	user   string   // acting session user (f32)
+	scopes []string // nil = legacy deck/machine, unrestricted
 }
 
 func (c *wsClientConn) drop(code uint16, reason string) {
@@ -330,8 +331,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if bufSize <= 0 {
 		bufSize = 128
 	}
+	id := s.authedIdentityFull(r)
 	c := &wsClientConn{ws: ws, send: make(chan []byte, bufSize),
-		done: make(chan struct{}), user: s.authedUser(r)}
+		done: make(chan struct{}), user: id.user, scopes: id.scopes}
 
 	// register + hello + replay atomically w.r.t. publish, so
 	// no envelope is missed or duplicated across the seam.
@@ -534,6 +536,11 @@ func (s *Server) wsReader(c *wsClientConn) {
 				Conversation: canonical, EventID: msg.EventID,
 				target: owner})
 		case "message", "control":
+			if !hasScope(c.scopes, scopeIRCWrite) {
+				s.sendEnv(c, envelope{Type: "error", ClientID: msg.ClientID,
+					Error: "missing scope " + scopeIRCWrite})
+				continue
+			}
 			// per-connection publish rate limit
 			now := time.Now()
 			if now.Sub(windowStart) >= time.Minute {

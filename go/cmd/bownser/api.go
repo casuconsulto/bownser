@@ -133,7 +133,6 @@ func runAPI(args []string) error {
 		go completeSvc.RefreshAll()
 	}
 	srv := apiserver.New(apiserver.Options{
-		PasscodeHash:  cfg.APIPasscodeHash,
 		Secret:        cfg.APISessionSecret,
 		MachineToken:  cfg.APIMachineToken,
 		TrustProxy:    cfg.APITrustProxy,
@@ -142,17 +141,14 @@ func runAPI(args []string) error {
 		DefaultServer: cfg.IRCServer,
 		AdminUsers:    []string{cfg.DefaultAccountName()},
 		MCPUser:       cfg.MCPAccountName(),
-		SessionUser:   cfg.PasscodeAccountName(),
+		SessionUser:   cfg.SessionAccountName(),
 		Archive:       apiserver.NewArchiveClient(cfg.ArchiveBase, cfg.ArchiveToken, staticState{cfg}.resolve),
 		Complete:      completeSvc,
 		StateStore:    statestore.New(cfg.StateStoreDir(), cfg.DefaultAccountName()),
-		PasskeyFile:   cfg.PasskeyRegistryPath(),
-		PasskeyRPID:   cfg.PasskeyRPID,
-		PasskeyOrigin: cfg.PasskeyOrigin,
 	})
 	if !srv.Configured() {
 		return fmt.Errorf("no auth material configured " +
-			"(BOUNCER_UI_PASSCODE_HASH/BOUNCER_UI_SECRET/BOWNSER_API_TOKEN); " +
+			"(BOUNCER_UI_SECRET/BOWNSER_API_TOKEN); " +
 			"refusing to serve unauthenticated api")
 	}
 	fmt.Fprintf(os.Stderr, "bownser api listening on %s (auth required on every endpoint)\n", addr)
