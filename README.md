@@ -70,8 +70,9 @@ irc network <--tls/sasl--> bownser daemon <--https--> api/relay <--https--> hard
 - `main.py`, `bouncer/` — the original python daemon.
 - `web/` — hardchats web client + serverless api routes
   (`web/README.md` has its setup).
-- `archive_service.py` — standalone archive http service over the
-  NDJSON logs.
+- `archive-js/` — standalone archive http service over the NDJSON
+  logs (bun; `archive_service.py` + `bouncer/archive_index.py` +
+  `bouncer/predicate.py` kept as rollback, same sqlite schema).
 - `deploy/` — systemd units (go daemon, holder, brain, archive,
   prune timer).
 - `tools/` — archive import, kv prune, art-model training.

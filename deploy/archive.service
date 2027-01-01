@@ -2,6 +2,10 @@
 # (daemon writes archive/archive.db; archive service reads it, same box).
 # install: cp deploy/archive.service /etc/systemd/system/ && systemctl daemon-reload
 # layout: /srv/projects/bownser, user ubuntu, ARCHIVE_PORT default 8014.
+# js port 2026-12-31: bun archive-js/service.js (python archive_service.py
+# kept on box+repo as rollback: restore archive.service.pre-js-port).
+# on ec2 a socket-activation drop-in overrides ARCHIVE_PORT=18014 behind
+# archive.socket/proxy (8014, idle exit 600s); that drop-in is not in repo.
 [Unit]
 Description=Hardchats archive query service (bownser sqlite scrollback/search) — ec2 since dec 16 2026
 After=network-online.target
@@ -14,11 +18,11 @@ Type=simple
 User=ubuntu
 WorkingDirectory=/srv/projects/bownser
 EnvironmentFile=/srv/projects/bownser/archive.env
-ExecStart=/usr/bin/python3 /srv/projects/bownser/archive_service.py
+ExecStart=/home/ubuntu/.bun/bin/bun /srv/projects/bownser/archive-js/service.js
 Restart=always
 RestartSec=5
-MemoryHigh=48M
-MemoryMax=80M
+MemoryHigh=64M
+MemoryMax=128M
 OOMScoreAdjust=-200
 
 [Install]
