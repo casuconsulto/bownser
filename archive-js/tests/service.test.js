@@ -16,7 +16,7 @@ beforeAll(async () => {
     type: "privmsg", channel: "#tcpdirect", nick: "sad", text }) + "\n";
   writeFileSync(join(dir, "logs", "irc-2026-12-01.ndjson"),
     ev(1, 1000, "secret banana") + ev(2, 1001, "second"));
-  proc = Bun.spawn(["bun", join(HERE, "..", "service.js")], {
+  proc = Bun.spawn([process.execPath, join(HERE, "..", "service.js")], {
     env: { ...process.env, ARCHIVE_TOKEN: TOKEN,
       ARCHIVE_DB: join(dir, "archive.db"),
       ARCHIVE_LOG_DIR: join(dir, "logs"),
