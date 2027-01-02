@@ -89,6 +89,16 @@ func TestPidFileParity(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("alive: ok=%v err=%v", ok, err)
 	}
+	// recycled pid (alive, not bownser — pid 1): overwritten, ok.
+	// regression: ec2 restart 2027-01-01, stale pidfile pid reused
+	// by unrelated process blocked brain start for 1h49m.
+	if err := os.WriteFile(pidFile, []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ok, err = checkAndWritePid(pidFile)
+	if err != nil || !ok {
+		t.Fatalf("recycled: ok=%v err=%v", ok, err)
+	}
 	// stale pid: overwritten, ok
 	if err := os.WriteFile(pidFile, []byte("999999"), 0o644); err != nil {
 		t.Fatal(err)

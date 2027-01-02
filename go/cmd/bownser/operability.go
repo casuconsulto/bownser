@@ -98,16 +98,47 @@ func logDebugf(format string, args ...any) {
 	fmt.Fprintln(debugWriter, fmt.Sprintf(format, args...))
 }
 
-// checkAndWritePid mirrors python check_and_write_pid: alive pid
-// in file -> (false, nil) and caller warns + exits 0; stale or
-// garbage -> overwritten with own pid; write failure is a warning
-// in python, returned here as err with ok=true so caller logs it
-// and continues, same net behavior.
+// pidIsBownserBrain reports whether a live pid is actually a
+// bownser brain. pid numbers recycle across reboots: 2027-01-01
+// ec2 restart left a stale pidfile naming a pid since reused by
+// an unrelated bun process, and the brain refused to start for
+// 1h49m. alive is not identity. /proc cmdline is the check on
+// linux; where /proc is absent, fall back to alive-only.
+func pidIsBownserBrain(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		if _, statErr := os.Stat("/proc"); statErr != nil {
+			return true // no /proc: caller already proved alive
+		}
+		return false // /proc exists but pid gone/unreadable
+	}
+	args := strings.FieldsFunc(string(data), func(r rune) bool { return r == 0 })
+	for i, a := range args {
+		base := filepath.Base(a)
+		if strings.HasPrefix(base, "bownser") {
+			// holder is a sibling process, never the brain
+			for _, rest := range args[i+1:] {
+				if rest == "holder" {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// checkAndWritePid mirrors python check_and_write_pid: alive
+// bownser pid in file -> (false, nil) and caller warns + exits 0;
+// stale, garbage, or recycled-by-another-process -> overwritten
+// with own pid; write failure is a warning in python, returned
+// here as err with ok=true so caller logs it and continues, same
+// net behavior.
 func checkAndWritePid(pidFile string) (bool, error) {
 	if data, err := os.ReadFile(pidFile); err == nil {
 		if old, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && old > 0 {
 			if proc, err := os.FindProcess(old); err == nil {
-				if err := proc.Signal(syscall.Signal(0)); err == nil {
+				if err := proc.Signal(syscall.Signal(0)); err == nil && pidIsBownserBrain(old) {
 					return false, nil
 				}
 			}
